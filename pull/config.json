@@ -1320,6 +1320,87 @@
                     }
                 ]
             }
+        },
+        {
+            "name": "sales-service-register",
+            "input": [
+                {
+                    "name": "fromDate",
+                    "datatype": "date"
+                },
+                {
+                    "name": "toDate",
+                    "datatype": "date"
+                }
+            ],
+            "output": {
+                "datatype": "array",
+                "fields": [
+                    { "identifier": "F01", "name": "master_id", "datatype": "string" },
+                    { "identifier": "F02", "name": "date", "datatype": "date" },
+                    { "identifier": "F03", "name": "voucher_type", "datatype": "string" },
+                    { "identifier": "F04", "name": "voucher_number", "datatype": "string" },
+                    { "identifier": "F05", "name": "party_name", "datatype": "string" },
+                    { "identifier": "F06", "name": "party_gstin", "datatype": "string" },
+                    { "identifier": "F07", "name": "income_ledger", "datatype": "string" },
+                    { "identifier": "F08", "name": "taxable_value", "datatype": "number" },
+                    { "identifier": "F09", "name": "cgst_amount", "datatype": "number" },
+                    { "identifier": "F10", "name": "sgst_amount", "datatype": "number" },
+                    { "identifier": "F11", "name": "igst_amount", "datatype": "number" },
+                    { "identifier": "F12", "name": "invoice_value", "datatype": "number" },
+                    { "identifier": "F13", "name": "reference", "datatype": "string" },
+                    { "identifier": "F14", "name": "narration", "datatype": "string" },
+                    { "identifier": "F15", "name": "cost_centre", "datatype": "string" }
+                ]
+            }
+        },
+        {
+            "name": "cost-centre-summary",
+            "input": [
+                {
+                    "name": "fromDate",
+                    "datatype": "date"
+                },
+                {
+                    "name": "toDate",
+                    "datatype": "date"
+                }
+            ],
+            "output": {
+                "datatype": "array",
+                "fields": [
+                    { "identifier": "F01", "name": "name", "datatype": "string" },
+                    { "identifier": "F02", "name": "parent", "datatype": "string" },
+                    { "identifier": "F03", "name": "category", "datatype": "string" },
+                    { "identifier": "F04", "name": "opening_balance", "datatype": "number" },
+                    { "identifier": "F05", "name": "net_debit", "datatype": "number" },
+                    { "identifier": "F06", "name": "net_credit", "datatype": "number" },
+                    { "identifier": "F07", "name": "closing_balance", "datatype": "number" }
+                ]
+            }
+        },
+        {
+            "name": "ledger-period-summary",
+            "input": [
+                {
+                    "name": "fromDate",
+                    "datatype": "date"
+                },
+                {
+                    "name": "toDate",
+                    "datatype": "date"
+                }
+            ],
+            "output": {
+                "datatype": "array",
+                "fields": [
+                    { "identifier": "F01", "name": "ledger_name", "datatype": "string" },
+                    { "identifier": "F02", "name": "group_name", "datatype": "string" },
+                    { "identifier": "F03", "name": "is_revenue", "datatype": "boolean" },
+                    { "identifier": "F04", "name": "opening_balance", "datatype": "number" },
+                    { "identifier": "F05", "name": "closing_balance", "datatype": "number" }
+                ]
+            }
         }
     ]
 }

@@ -14,6 +14,8 @@ import { MASTER_TAGS, MASTER_COLLECTION_TYPES, planMasterNameRepairs, buildRenam
 import type { ModelPushResponse } from './models.mjs';
 import { FEEDING_INSTRUCTIONS_LINE, registerFeedingGuide } from './feeding-guide.mjs';
 import { registerUpdateCheck } from './update-check.mjs';
+import { EXCEL_REPORTING_INSTRUCTIONS, registerExcelReportTools } from './reports/mcp-tools.mjs';
+import type { ReportDownloadAuthMode, ReportStore } from './reports/store.mjs';
 import { makeIdempotencyStore, type IdempotencyStore } from './idempotency.mjs';
 import { MachineBusyError, describeBusy, readLockHolder, runRestartCountdown, withActivity, withMachineLock, type LockHolder } from './coordination.mjs';
 import { buildJournal, describeBatchBusy, executeUndo, findEarlierBatch, makeBatchJournalStore, NOT_SENT, OUTCOME_UNKNOWN, openJournalForResume, planUndo, runJournaledBatch, isValidBatchId, type BatchJournal, type BatchJournalStore, type BeforeSend, type JournaledBatchResult } from './batch-journal.mjs';
@@ -4018,7 +4020,13 @@ async function runBatchWithJournal(
   }
 }
 
-export async function registerMcpServer(): Promise<McpServer> {
+export interface RegisterMcpServerOptions {
+  reportStore?: ReportStore;
+  mcpDomain?: string;
+  downloadAuthMode?: ReportDownloadAuthMode;
+}
+
+export async function registerMcpServer(options?: RegisterMcpServerOptions): Promise<McpServer> {
   const mcpServer = new McpServer({
     name: 'Claudally',
     title: 'Claudally',
@@ -4034,7 +4042,7 @@ export async function registerMcpServer(): Promise<McpServer> {
       { src: 'https://claudally.jinacode.systems/claudally-logo.png', mimeType: 'image/png', sizes: ['256x256'] }
     ]
   }, {
-    instructions: `${TALLY_MCP_INSTRUCTIONS}\n\n${FEEDING_INSTRUCTIONS_LINE}`
+    instructions: `${TALLY_MCP_INSTRUCTIONS}\n\n${FEEDING_INSTRUCTIONS_LINE}\n\n${EXCEL_REPORTING_INSTRUCTIONS}`
   });
 
   // Cross-cutting rules applied at registration, so each one lives in one place rather than in every
@@ -4102,6 +4110,19 @@ export async function registerMcpServer(): Promise<McpServer> {
   // The data-entry method, for every client: two prompts and a read-only tool. See feeding-guide.mts.
   registerFeedingGuide(mcpServer, (toolName, durationMs) => auditLog(toolName, {}, 'success', durationMs));
   registerUpdateCheck(mcpServer, getServerVersion, (toolName, durationMs) => auditLog(toolName, {}, 'success', durationMs));
+  registerExcelReportTools(mcpServer, {
+    pull,
+    getActiveCompany: () => activeCompany,
+    listLoadedCompanies,
+    getCompanyPeriod: (company?: string) => fetchCompanyPeriod(company ?? null),
+    isEducationalMode,
+    auditLog,
+    errorResult,
+    stateRoot: STATE_ROOT,
+    reportStore: options?.reportStore,
+    mcpDomain: options?.mcpDomain,
+    downloadAuthMode: options?.downloadAuthMode,
+  });
 
   mcpServer.registerTool(
     'query-database',

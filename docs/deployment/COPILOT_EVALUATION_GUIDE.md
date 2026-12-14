@@ -66,10 +66,11 @@ challenge. Add a narrowly scoped Cloudflare WAF Skip rule for this hostname and 
 
 ```text
 (http.host eq "tally.rahulporel.com" and
- http.request.uri.path in {"/mcp" "/register" "/authorize" "/token"
+ (http.request.uri.path in {"/mcp" "/register" "/authorize" "/token"
  "/.well-known/oauth-protected-resource"
  "/.well-known/oauth-protected-resource/mcp"
- "/.well-known/oauth-authorization-server"})
+ "/.well-known/oauth-authorization-server"} or
+  starts_with(http.request.uri.path, "/reports/")))
 ```
 
 Skip only the Cloudflare managed challenge/Bot or browser-check component that is producing the interstitial. Keep the
@@ -134,10 +135,13 @@ unless the complete input set and its count are known.
 Return a concise executive summary, applied rules, exceptions, detailed findings, recommendations, and limitations in
 the chat. State clearly when a result is based on an uploaded file versus a Tally MCP read.
 
-The current MCP connection does not provide a deterministic Day Book review engine or an Excel (.xlsx) report-generation
-tool. Do not claim that an Excel file was generated or attach a fabricated file. If the user asks for an Excel report,
-explain that this pilot can return structured findings in chat and that an approved review/report tool must be added
-before an xlsx deliverable can be promised.
+When the user asks for an Excel report (.xlsx) or asks for Cash flow, Service Billing, Profit & Loss statement,
+Investment, M365 Profitability_Quarterly, IT security Profitability_Quarterly, SI & FMS Profitability_Quarterly, or
+Expense sheet_Quarterly, call generate-excel-report instead of dumping large markdown tables in chat. When any other
+ad-hoc report (trial-balance, ledger-account, gstr1-summary, bills-outstanding, stock-summary) exceeds ~15 rows or the
+user asks for Excel, call export-table-to-excel. Return a concise bullet summary plus the returned downloadUrl and any
+warnings. Do not claim a deterministic Day Book accounting-rule review workbook was produced unless those rules are
+separately validated.
 
 Only when the response actually classifies one or more transactions as Correct, Incorrect or Needs Review, include:
 "This review is based on the transaction narration, Accounting Rules, and Chart of Accounts provided. Final accounting

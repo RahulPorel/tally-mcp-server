@@ -126,7 +126,7 @@ export function cacheTable(reportName: string, data: any[]): Promise<string> {
 
             // set timeout to drop the table after configured retention period
             const tableRetentionMs = parseIntEnv(process.env.DB_TABLE_RETENTION_MS, 900000); // default 15 min
-            setTimeout(async () => await conn.run(`DROP TABLE IF EXISTS ${tableId};`), tableRetentionMs);
+            setTimeout(async () => await conn.run(`DROP TABLE IF EXISTS ${tableId};`), tableRetentionMs).unref();
 
             resolve(tableId);
         } catch (err) {
@@ -177,4 +177,76 @@ export async function executeSQL(sql: string): Promise<string> {
             console.error(JSON.stringify(err));
         }
     });
+}
+
+export interface DuckDbStructuredColumn {
+    name: string;
+    type: 'string' | 'number' | 'date' | 'boolean';
+}
+
+export interface DuckDbStructuredResult {
+    columns: DuckDbStructuredColumn[];
+    rows: Array<Array<string | number | Date | boolean | null>>;
+    truncated: boolean;
+}
+
+export async function executeSQLStructured(sql: string, maxRows: number = 50000): Promise<DuckDbStructuredResult> {
+    const result = await conn.runAndReadAll(sql);
+    const lstHeader = result.columnNames();
+    const lstDataType = result.columnTypes();
+    const lstData = result.getRows();
+
+    const columns: DuckDbStructuredColumn[] = lstHeader.map((name, c) => {
+        const t = lstDataType[c]?.typeId;
+        if (t === duckdb.DuckDBTypeId.DATE) return { name, type: 'date' };
+        if (t === duckdb.DuckDBTypeId.BOOLEAN) return { name, type: 'boolean' };
+        if (
+            t === duckdb.DuckDBTypeId.DECIMAL ||
+            t === duckdb.DuckDBTypeId.DOUBLE ||
+            t === duckdb.DuckDBTypeId.FLOAT ||
+            t === duckdb.DuckDBTypeId.INTEGER ||
+            t === duckdb.DuckDBTypeId.BIGINT ||
+            t === duckdb.DuckDBTypeId.SMALLINT ||
+            t === duckdb.DuckDBTypeId.TINYINT
+        ) {
+            return { name, type: 'number' };
+        }
+        return { name, type: 'string' };
+    });
+
+    const truncated = lstData.length > maxRows;
+    const limit = Math.min(lstData.length, maxRows);
+    const rows: Array<Array<string | number | Date | boolean | null>> = [];
+
+    for (let r = 0; r < limit; r++) {
+        const outRow: Array<string | number | Date | boolean | null> = [];
+        for (let c = 0; c < columns.length; c++) {
+            const raw = lstData[r][c];
+            if (raw === null || raw === undefined) {
+                outRow.push(null);
+                continue;
+            }
+            const colType = columns[c]!.type;
+            const val = raw.valueOf();
+            if (colType === 'date') {
+                if (val instanceof Date) outRow.push(val.toISOString().slice(0, 10));
+                else outRow.push(raw.toString());
+            } else if (colType === 'number') {
+                if (val instanceof duckdb.DuckDBDecimalValue) outRow.push(val.toDouble().valueOf());
+                else if (typeof val === 'bigint') outRow.push(Number(val));
+                else if (typeof val === 'number') outRow.push(val);
+                else {
+                    const parsed = Number(raw.toString());
+                    outRow.push(Number.isFinite(parsed) ? parsed : raw.toString());
+                }
+            } else if (colType === 'boolean') {
+                outRow.push(Boolean(val));
+            } else {
+                outRow.push(raw.toString());
+            }
+        }
+        rows.push(outRow);
+    }
+
+    return { columns, rows, truncated };
 }

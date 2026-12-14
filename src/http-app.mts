@@ -11,6 +11,12 @@ import { registerMcpServer, getHttpStatusReport, isStatusEndpointEnabled } from 
 import { parseIntEnv } from './utility.mjs';
 import * as store from './oauth-store.mjs';
 import { FailedAttemptBackoff, parseTrustProxy, type BackoffOptions } from './auth-backoff.mjs';
+import {
+  parseCookieHeader,
+  parseReportDownloadAuthMode,
+  ReportStore,
+  type ReportDownloadAuthMode,
+} from './reports/store.mjs';
 
 // The Express application for remote (HTTP) mode: MCP transport + the OAuth endpoints in front of it.
 // Building it is free of process-level side effects (no dotenv, no listen, no exit) so it can be
@@ -40,10 +46,15 @@ export interface HttpAppOptions {
   authRateLimitWindowMs?: number;
   /** OAUTH_MAX_CLIENTS: cap on registered clients; idle ones are evicted first. Default 500. */
   maxClients?: number;
+  /** Optional shared ReportStore for generated Excel workbooks. */
+  reportStore?: ReportStore;
+  /** Download authorization mode for /reports/:id ('session-or-password' | 'signed-token'). */
+  reportDownloadAuthMode?: ReportDownloadAuthMode;
 }
 
 export interface HttpApp {
   app: express.Express;
+  reportStore: ReportStore;
   /** Stops the periodic cleanup timer and closes any open MCP transports. */
   close: () => void;
 }
@@ -145,6 +156,12 @@ const saveTokens = () => store.saveTokens(tokensFilePath, { accessTokens, refres
 console.log(`[oauth] Loaded ${accessTokens.size} access + ${refreshTokens.size} refresh token(s)`);
 
 const transports = new Map<string, StreamableHTTPServerTransport>();
+const reportDownloadAuthMode = options.reportDownloadAuthMode ?? parseReportDownloadAuthMode(process.env.REPORT_DOWNLOAD_AUTH);
+const reportStore = options.reportStore ?? new ReportStore({
+  ttlMs: parseIntEnv(process.env.REPORT_TTL_MS, 900000),
+  maxReports: parseIntEnv(process.env.REPORT_MAX_COUNT, 50),
+  maxTotalBytes: parseIntEnv(process.env.REPORT_MAX_BYTES, 50 * 1024 * 1024),
+});
 
 // Helper function to generate secure tokens
 const generateSecureToken = (bytes: number = 32): string => {
@@ -179,6 +196,7 @@ const cleanupTimer = setInterval(() => {
     if (data.expires_at < now) { refreshTokens.delete(token); tokensChanged = true; }
   }
   if (tokensChanged) saveTokens();
+  reportStore.pruneExpired();
 
 }, parseIntEnv(process.env.TOKEN_CLEANUP_INTERVAL_MS, 60000)); // default every minute
 cleanupTimer.unref(); // housekeeping only — the listening socket is what keeps the process alive
@@ -248,7 +266,11 @@ const handleMcpRequest = async (req: express.Request, res: express.Response) => 
       }
     };
 
-    const mcpServer = await registerMcpServer(); // Register the MCP server
+    const mcpServer = await registerMcpServer({
+      reportStore,
+      mcpDomain,
+      downloadAuthMode: reportDownloadAuthMode,
+    }); // Register the MCP server
     await mcpServer.connect(transport); // Connect the MCP server to the transport
 
   }
@@ -652,6 +674,133 @@ app.post('/token', authRateLimiter, (req, res) => {
     refresh_token: refreshToken
   });
 });
+
+// ---- Generated Excel Report Downloads (/reports/auth, /reports/:reportId) -----------------------
+const safeReportNextPath = (raw: unknown): string | null => {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  return /^\/reports\/[A-Za-z0-9_-]{8,64}$/.test(trimmed) ? trimmed : null;
+};
+
+const renderReportAuthHtml = (nextPath: string, errorMsg?: string): string => `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Download Tally Excel Report</title>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 440px; margin: 60px auto; padding: 20px; background: #f5f7fa; color: #1e293b; }
+    .card { background: #fff; padding: 28px; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.08); }
+    h1 { font-size: 20px; margin: 0 0 12px 0; color: #1f4e79; }
+    p { font-size: 14px; color: #475569; line-height: 1.5; }
+    label { display: block; margin: 16px 0 6px; font-weight: bold; font-size: 13px; }
+    input[type="password"] { width: 100%; padding: 10px; border: 1px solid #cbd5e1; border-radius: 4px; box-sizing: border-box; font-size: 14px; }
+    button { width: 100%; margin-top: 16px; padding: 11px; background: #1f4e79; color: #fff; border: 0; border-radius: 4px; font-size: 15px; cursor: pointer; }
+    button:hover { background: #163a5c; }
+    .err { margin-top: 12px; color: #b91c1c; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Authenticate Report Download</h1>
+    <p>Enter the server password to download your generated Tally Excel report.</p>
+    <form method="POST" action="/reports/auth">
+      <input type="hidden" name="next" value="${store.escapeHtml(nextPath)}">
+      <label for="password">Password</label>
+      <input type="password" id="password" name="password" required autocomplete="current-password">
+      <button type="submit">Verify &amp; Download</button>
+    </form>
+    ${errorMsg ? `<div class="err">${store.escapeHtml(errorMsg)}</div>` : ''}
+  </div>
+</body>
+</html>`;
+
+app.get('/reports/auth', (req, res) => {
+  const nextPath = safeReportNextPath(req.query.next);
+  if (!nextPath) {
+    return res.status(400).send('Invalid report download destination.');
+  }
+  return res.status(200)
+    .header('Content-Type', 'text/html; charset=utf-8')
+    .header('Cache-Control', 'no-store')
+    .send(renderReportAuthHtml(nextPath));
+});
+
+app.post('/reports/auth', authRateLimiter, (req, res) => {
+  const body = (typeof req.body === 'object' && req.body !== null) ? req.body : {};
+  const nextPath = safeReportNextPath(body['next']);
+  if (!nextPath) {
+    return res.status(400).send('Invalid report download destination.');
+  }
+  const wait = passwordBackoff.retryAfterMs();
+  if (wait > 0) {
+    const seconds = Math.max(1, Math.ceil(wait / 1000));
+    return res.status(429)
+      .header('Retry-After', String(seconds))
+      .header('Cache-Control', 'no-store')
+      .send(renderReportAuthHtml(nextPath, `Too many failed attempts. Wait ${seconds}s and retry.`));
+  }
+  const password = body['password'];
+  const ok = safeCompare(password, authPassword);
+  if (ok) passwordBackoff.recordSuccess();
+  else passwordBackoff.recordFailure();
+
+  if (!ok) {
+    return res.status(401)
+      .header('Content-Type', 'text/html; charset=utf-8')
+      .header('Cache-Control', 'no-store')
+      .send(renderReportAuthHtml(nextPath, 'Invalid password. Please try again.'));
+  }
+
+  const cookieVal = reportStore.createSessionCookieValue(60 * 60 * 1000);
+  const secureFlag = mcpDomain.toLowerCase().startsWith('https://') ? '; Secure' : '';
+  res.setHeader('Set-Cookie', `tally_report_auth=${encodeURIComponent(cookieVal)}; HttpOnly; SameSite=Lax; Path=/reports; Max-Age=3600${secureFlag}`);
+  res.setHeader('Cache-Control', 'no-store');
+  return res.redirect(303, nextPath);
+});
+
+app.get('/reports/:reportId', (req, res) => {
+  const reportId = req.params.reportId;
+  if (!/^[A-Za-z0-9_-]{8,64}$/.test(reportId)) {
+    return res.status(400).json({ error: 'Invalid report ID' });
+  }
+
+  const hasBearer = Boolean(authenticate(req));
+  let authorized = hasBearer;
+  if (!authorized && reportDownloadAuthMode === 'signed-token') {
+    authorized = reportStore.verifySignedToken(reportId, req.query.token);
+  }
+  if (!authorized && reportDownloadAuthMode === 'session-or-password') {
+    const cookieVal = parseCookieHeader(req.headers['cookie'], 'tally_report_auth');
+    authorized = reportStore.verifySessionCookieValue(cookieVal);
+  }
+
+  if (!authorized) {
+    const wantsJson = Boolean(req.headers['authorization']) || (req.headers['accept'] || '').includes('application/json');
+    if (reportDownloadAuthMode === 'signed-token' || wantsJson) {
+      return res.status(401).header('Cache-Control', 'no-store').json({ error: 'Unauthorized: Valid authentication required to download report' });
+    }
+    return res.redirect(303, `/reports/auth?next=${encodeURIComponent(`/reports/${reportId}`)}`);
+  }
+
+  const record = reportStore.get(reportId);
+  if (!record) {
+    return res.status(404).header('Cache-Control', 'no-store').json({
+      error: 'Report not found or expired. Please regenerate the Excel report.',
+    });
+  }
+
+  console.log(`[reports] download reportId=${record.id} type=${record.reportType} bytes=${record.sizeBytes}`);
+  return res.status(200)
+    .header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    .header('Content-Disposition', `attachment; filename="${record.fileName}"`)
+    .header('Content-Length', String(record.sizeBytes))
+    .header('Cache-Control', 'no-store, private')
+    .header('Referrer-Policy', 'no-referrer')
+    .header('X-Content-Type-Options', 'nosniff')
+    .send(record.buffer);
+});
+
 const close = () => {
   clearInterval(cleanupTimer);
   for (const transport of transports.values()) {
@@ -659,5 +808,5 @@ const close = () => {
   }
 };
 
-return { app, close };
+return { app, reportStore, close };
 }
