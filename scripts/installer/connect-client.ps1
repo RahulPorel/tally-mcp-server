@@ -30,8 +30,11 @@
     The Tally MCP install root. Defaults to this script's grandparent.
 
 .PARAMETER Target
-    apps (default), claude-desktop, cursor, vscode, or all.
-    'apps' is every app with one per-user config: Claude Desktop, and Cursor when it is installed.
+    apps (default), claude-desktop, cursor, windsurf, lmstudio, vscode, or all.
+    'apps' is every app with one per-user config: Claude Desktop, and Cursor, Windsurf and LM Studio
+    when each is installed for this user. Name one to connect only that app, e.g.
+        connect-client.ps1 -Target windsurf
+        connect-client.ps1 -Target lmstudio
     VS Code is per-project and needs -Workspace.
 
 .PARAMETER Workspace
@@ -50,7 +53,7 @@
 [CmdletBinding()]
 param(
     [string]$InstallDir,
-    [ValidateSet('apps', 'claude-desktop', 'cursor', 'vscode', 'all')]
+    [ValidateSet('apps', 'claude-desktop', 'cursor', 'windsurf', 'lmstudio', 'vscode', 'all')]
     [string]$Target = 'apps',
     [string]$Workspace,
     [switch]$Remove,
@@ -84,10 +87,24 @@ if (-not (Test-Path -LiteralPath $bundledNode)) {
     Write-Host "[warn] bundled Node not found; falling back to $bundledNode (expected on a from-source install)"
 }
 
+# Microsoft Store (MSIX) install (#53). Windows refuses to start a program that sits inside a Store
+# package from a process outside the package ("Access is denied"), and this script is usually run
+# from a PowerShell window that is outside it. So node is reached through the claudally-mcp.exe
+# launcher: Windows starts that inside the package wherever it is called from.
+$packaged = ($env:CLAUDALLY_PACKAGED -eq '1') -or ($InstallDir -match '\\WindowsApps\\')
+$storeLauncher = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\claudally-mcp.exe'
+
 $command = 'apply'
 if ($Remove) { $command = 'remove' }
 
 $cliArgs = @($cli, $command, '--target', $Target, '--install-root', $InstallDir, '--node', $bundledNode, '--json')
+# Microsoft Store (MSIX) install (#53): the entry names the claudally-mcp.exe launcher, reached
+# through an alias whose path never changes, because the package's own path changes with every
+# update. The engine then also refuses to create a config folder under AppData (Windows would give
+# the package a private copy no other app sees) and reports "open the app once first" instead.
+if ($packaged) {
+    $cliArgs += @('--launch-command', $storeLauncher)
+}
 if ($Workspace) { $cliArgs += @('--workspace', $Workspace) }
 
 # --allow-comment-loss is deliberately NOT passed. The engine refuses to rewrite a config carrying
@@ -95,7 +112,13 @@ if ($Workspace) { $cliArgs += @('--workspace', $Workspace) }
 # wrapped: an installer that quietly destroys someone's annotated config is exactly the behaviour
 # #172 says is not acceptable for the file-merging path. The refusal is reported below with the
 # manual remedy instead.
-$raw = & $bundledNode @cliArgs 2>&1
+if ($packaged) {
+    # $cliArgs[0] is the script path, which the launcher supplies itself.
+    $launcherArgs = @('--client-config') + $cliArgs[1..($cliArgs.Count - 1)]
+    $raw = & $storeLauncher @launcherArgs 2>&1
+} else {
+    $raw = & $bundledNode @cliArgs 2>&1
+}
 $exit = $LASTEXITCODE
 $rawText = ($raw | Out-String).Trim()
 
@@ -182,7 +205,8 @@ if ($anyBlocked) {
     # so a user who leaves it running sees no Tally tools and concludes the install failed.
     Write-Host "Done. Now QUIT the app COMPLETELY and reopen it -" -ForegroundColor Green
     Write-Host "closing the window is not enough. Claude Desktop: use File > Exit, or the tray icon." -ForegroundColor Green
-    Write-Host "Cursor: close every Cursor window. Tally tools appear once the app restarts." -ForegroundColor Green
+    Write-Host "Cursor, Windsurf, LM Studio: close every window of the app, then open it again." -ForegroundColor Green
+    Write-Host "Tally tools appear once the app restarts." -ForegroundColor Green
 } else {
     Write-Host "Already connected. Nothing needed doing." -ForegroundColor Green
 }
