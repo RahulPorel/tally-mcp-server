@@ -83,14 +83,18 @@ app.use(helmet({
 }));
 
 // CORS — restrict to allowed origins
-const allowedOrigins = options.corsOrigins ? options.corsOrigins.split(',').map(o => o.trim()) : [mcpDomain];
+const allowedOrigins = (options.corsOrigins ? options.corsOrigins.split(',') : [mcpDomain])
+  .map(o => o.trim())
+  .filter(Boolean);
 app.use(cors({
   origin: (origin, callback) => {
-    // Allow requests with no origin (server-to-server, MCP clients)
+    // Allow requests with no origin (server-to-server, MCP clients). For disallowed browser
+    // origins (including 'null'), withhold CORS headers cleanly instead of throwing a 500 Error so
+    // non-CORS navigations and <form> POSTs never crash or leak stack traces.
     if (!origin || allowedOrigins.includes(origin)) {
       callback(null, true);
     } else {
-      callback(new Error('CORS: Origin not allowed'));
+      callback(null, false);
     }
   },
   credentials: true
@@ -103,6 +107,15 @@ const authRateLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many requests, try again later' }
+});
+
+// Generous per-IP limiter on report downloads so human clicks work freely while throttling abuse.
+const reportDownloadRateLimiter = rateLimit({
+  windowMs: options.authRateLimitWindowMs ?? parseIntEnv(process.env.AUTH_RATE_LIMIT_WINDOW_MS, 60000),
+  max: parseIntEnv(process.env.REPORT_RATE_LIMIT_MAX, 60),
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many report download requests, try again later' }
 });
 
 const authPassword = options.password;
@@ -682,12 +695,12 @@ const safeReportNextPath = (raw: unknown): string | null => {
   return /^\/reports\/[A-Za-z0-9_-]{8,64}$/.test(trimmed) ? trimmed : null;
 };
 
-const renderReportAuthHtml = (nextPath: string, errorMsg?: string): string => `<!DOCTYPE html>
+const renderReportPageShell = (pageTitle: string, bodyHtml: string): string => `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Download Tally Excel Report</title>
+  <title>${store.escapeHtml(pageTitle)}</title>
   <style>
     body { font-family: Arial, sans-serif; max-width: 440px; margin: 60px auto; padding: 20px; background: #f5f7fa; color: #1e293b; }
     .card { background: #fff; padding: 28px; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.08); }
@@ -701,7 +714,13 @@ const renderReportAuthHtml = (nextPath: string, errorMsg?: string): string => `<
   </style>
 </head>
 <body>
-  <div class="card">
+  <div class="card">${bodyHtml}</div>
+</body>
+</html>`;
+
+const renderReportAuthHtml = (nextPath: string, errorMsg?: string): string => renderReportPageShell(
+  'Download Tally Excel Report',
+  `
     <h1>Authenticate Report Download</h1>
     <p>Enter the server password to download your generated Tally Excel report.</p>
     <form method="POST" action="/reports/auth">
@@ -710,19 +729,29 @@ const renderReportAuthHtml = (nextPath: string, errorMsg?: string): string => `<
       <input type="password" id="password" name="password" required autocomplete="current-password">
       <button type="submit">Verify &amp; Download</button>
     </form>
-    ${errorMsg ? `<div class="err">${store.escapeHtml(errorMsg)}</div>` : ''}
-  </div>
-</body>
-</html>`;
+    ${errorMsg ? `<div class="err">${store.escapeHtml(errorMsg)}</div>` : ''}`,
+);
+
+const renderReportStatusHtml = (heading: string, message: string): string => renderReportPageShell(
+  heading,
+  `
+    <h1>${store.escapeHtml(heading)}</h1>
+    <p>${store.escapeHtml(message)}</p>`,
+);
+
+const setPrivateNoCacheHeaders = (res: express.Response): express.Response =>
+  res
+    .header('Cache-Control', 'no-store, private')
+    .header('Referrer-Policy', 'no-referrer')
+    .header('X-Robots-Tag', 'noindex, nofollow');
 
 app.get('/reports/auth', (req, res) => {
   const nextPath = safeReportNextPath(req.query.next);
   if (!nextPath) {
-    return res.status(400).send('Invalid report download destination.');
+    return setPrivateNoCacheHeaders(res.status(400)).send('Invalid report download destination.');
   }
-  return res.status(200)
+  return setPrivateNoCacheHeaders(res.status(200))
     .header('Content-Type', 'text/html; charset=utf-8')
-    .header('Cache-Control', 'no-store')
     .send(renderReportAuthHtml(nextPath));
 });
 
@@ -730,14 +759,14 @@ app.post('/reports/auth', authRateLimiter, (req, res) => {
   const body = (typeof req.body === 'object' && req.body !== null) ? req.body : {};
   const nextPath = safeReportNextPath(body['next']);
   if (!nextPath) {
-    return res.status(400).send('Invalid report download destination.');
+    return setPrivateNoCacheHeaders(res.status(400)).send('Invalid report download destination.');
   }
   const wait = passwordBackoff.retryAfterMs();
   if (wait > 0) {
     const seconds = Math.max(1, Math.ceil(wait / 1000));
-    return res.status(429)
+    return setPrivateNoCacheHeaders(res.status(429))
       .header('Retry-After', String(seconds))
-      .header('Cache-Control', 'no-store')
+      .header('Content-Type', 'text/html; charset=utf-8')
       .send(renderReportAuthHtml(nextPath, `Too many failed attempts. Wait ${seconds}s and retry.`));
   }
   const password = body['password'];
@@ -746,23 +775,31 @@ app.post('/reports/auth', authRateLimiter, (req, res) => {
   else passwordBackoff.recordFailure();
 
   if (!ok) {
-    return res.status(401)
+    return setPrivateNoCacheHeaders(res.status(401))
       .header('Content-Type', 'text/html; charset=utf-8')
-      .header('Cache-Control', 'no-store')
       .send(renderReportAuthHtml(nextPath, 'Invalid password. Please try again.'));
   }
 
   const cookieVal = reportStore.createSessionCookieValue(60 * 60 * 1000);
   const secureFlag = mcpDomain.toLowerCase().startsWith('https://') ? '; Secure' : '';
   res.setHeader('Set-Cookie', `tally_report_auth=${encodeURIComponent(cookieVal)}; HttpOnly; SameSite=Lax; Path=/reports; Max-Age=3600${secureFlag}`);
-  res.setHeader('Cache-Control', 'no-store');
+  setPrivateNoCacheHeaders(res);
   return res.redirect(303, nextPath);
 });
 
-app.get('/reports/:reportId', (req, res) => {
+app.get('/reports/:reportId', reportDownloadRateLimiter, (req, res) => {
+  const accept = req.headers['accept'] || '';
+  const wantsJson = Boolean(req.headers['authorization']) || accept.includes('application/json');
+  const wantsHtmlBrowser = !wantsJson && accept.includes('text/html');
+
   const reportId = req.params.reportId;
-  if (!/^[A-Za-z0-9_-]{8,64}$/.test(reportId)) {
-    return res.status(400).json({ error: 'Invalid report ID' });
+  if (typeof reportId !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(reportId)) {
+    if (wantsHtmlBrowser) {
+      return setPrivateNoCacheHeaders(res.status(400))
+        .header('Content-Type', 'text/html; charset=utf-8')
+        .send(renderReportStatusHtml('Invalid Report Link', 'This report link is malformed. Please ask your assistant to generate the report again.'));
+    }
+    return setPrivateNoCacheHeaders(res.status(400)).json({ error: 'Invalid report ID' });
   }
 
   const hasBearer = Boolean(authenticate(req));
@@ -776,29 +813,60 @@ app.get('/reports/:reportId', (req, res) => {
   }
 
   if (!authorized) {
-    const wantsJson = Boolean(req.headers['authorization']) || (req.headers['accept'] || '').includes('application/json');
     if (reportDownloadAuthMode === 'signed-token' || wantsJson) {
-      return res.status(401).header('Cache-Control', 'no-store').json({ error: 'Unauthorized: Valid authentication required to download report' });
+      if (reportDownloadAuthMode === 'signed-token' && wantsHtmlBrowser) {
+        return setPrivateNoCacheHeaders(res.status(401))
+          .header('Content-Type', 'text/html; charset=utf-8')
+          .send(renderReportStatusHtml(
+            'Download Link Expired or Unauthorized',
+            'This report link has expired, is invalid, or the server restarted. Please ask your assistant to regenerate the Excel report.',
+          ));
+      }
+      return setPrivateNoCacheHeaders(res.status(401)).json({ error: 'Unauthorized: Valid authentication required to download report' });
     }
+    setPrivateNoCacheHeaders(res);
     return res.redirect(303, `/reports/auth?next=${encodeURIComponent(`/reports/${reportId}`)}`);
   }
 
   const record = reportStore.get(reportId);
   if (!record) {
-    return res.status(404).header('Cache-Control', 'no-store').json({
+    if (wantsHtmlBrowser) {
+      return setPrivateNoCacheHeaders(res.status(404))
+        .header('Content-Type', 'text/html; charset=utf-8')
+        .send(renderReportStatusHtml(
+          'Report Not Found or Expired',
+          'This Excel report has expired or is no longer available in memory. Please ask your assistant to regenerate it.',
+        ));
+    }
+    return setPrivateNoCacheHeaders(res.status(404)).json({
       error: 'Report not found or expired. Please regenerate the Excel report.',
     });
   }
 
   console.log(`[reports] download reportId=${record.id} type=${record.reportType} bytes=${record.sizeBytes}`);
-  return res.status(200)
+  return setPrivateNoCacheHeaders(res.status(200))
     .header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
     .header('Content-Disposition', `attachment; filename="${record.fileName}"`)
     .header('Content-Length', String(record.sizeBytes))
-    .header('Cache-Control', 'no-store, private')
-    .header('Referrer-Policy', 'no-referrer')
     .header('X-Content-Type-Options', 'nosniff')
     .send(record.buffer);
+});
+
+// Final error handler — prevent Express from leaking local filesystem stack traces to HTTP callers.
+app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if (res.headersSent) {
+    return next(err);
+  }
+  const status = typeof (err as { status?: unknown })?.status === 'number'
+    ? (err as { status: number }).status
+    : (typeof (err as { statusCode?: unknown })?.statusCode === 'number'
+      ? (err as { statusCode: number }).statusCode
+      : 500);
+  if (status >= 400 && status < 500) {
+    return res.status(status).json({ error: 'Invalid request' });
+  }
+  console.error('[http] Unhandled server error:', err instanceof Error ? err.message : String(err));
+  return res.status(500).json({ error: 'Internal server error' });
 });
 
 const close = () => {

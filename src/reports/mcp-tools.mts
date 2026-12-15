@@ -12,11 +12,14 @@ import { parseReportDownloadAuthMode, ReportStore, type ReportDownloadAuthMode }
 import { buildExcelFromStructuredTable } from './table-export.mjs';
 import { REPORT_TYPE_IDS, type GeneratedWorkbook, type ReportType, type TallyPullFn } from './types.mjs';
 
-export const EXCEL_REPORTING_INSTRUCTIONS = `Excel Reporting & Decision Guidance:
-- Use \`generate-excel-report\` when the user asks for an Excel report, spreadsheet, .xlsx, OR asks for any of these management reports: Cash flow, Service Billing, Profit & Loss statement, Investment, M365 Profitability_Quarterly, IT security Profitability_Quarterly, SI & FMS Profitability_Quarterly, Expense sheet_Quarterly.
+export const EXCEL_REPORTING_INSTRUCTIONS = `Excel Reporting & Financial Statement Formatting Guidance:
+- Use \`generate-excel-report\` immediately whenever the user asks for an Excel report, spreadsheet, .xlsx, OR asks for any of these management reports (even without saying "Excel"): Cash flow, Service Billing, Profit & Loss statement, Investment, M365 Profitability_Quarterly, IT security Profitability_Quarterly, SI & FMS Profitability_Quarterly, Expense sheet_Quarterly.
 - Use \`export-table-to-excel\` whenever an ad-hoc query (\`trial-balance\`, \`gstr1-summary\`, \`gstr2-summary\`, \`ledger-account\`, \`bills-outstanding\`, \`stock-summary\`, or \`query-database\`) would otherwise produce a wide or multi-row (>15 rows) table in chat, or when the user asks to export any Tally report to Excel.
+- When presenting financial statements in chat (Profit & Loss, Trial Balance, Balance Sheet), always follow Tally / industry-standard grouped structure rather than flat alphabetical ledger dumps:
+  * Profit & Loss: group by Trading Account (Sales / Direct Incomes minus Purchase / Direct Expenses = Gross Profit), then Other Income minus Indirect Expenses = Net Profit. Omit ₹0 Opening/Closing Stock lines unless non-zero, and present positive section figures clearly.
+  * Trial Balance: summarize Opening Balance (Dr/Cr), Transactions (Debit / Credit), and Closing Balance (Dr/Cr) rather than printing negative numbers for both debits and credits.
 - Keep brief single-fact lookups (a single ledger balance, loaded company list, invoice existence check) inline in chat.
-- After generating an Excel report, return a concise 3-6 bullet executive summary from the returned \`summary\` metrics, highlight any \`warnings\`, and present the clickable \`downloadUrl\` (or \`localFilePath\` in local mode). Never dump large raw tables alongside an Excel link, and never invent figures.`;
+- After generating an Excel report, return a concise executive summary matching the structured sections from \`summary\`, highlight any \`warnings\`, and present the clickable \`downloadUrl\` (or \`localFilePath\` in local mode). Never dump raw ungrouped ledger tables alongside an Excel link, and never invent figures.`;
 
 export interface ExcelToolContext {
   pull: TallyPullFn;
@@ -185,6 +188,8 @@ export function registerExcelReportTools(mcpServer: McpServer, ctx: ExcelToolCon
           }
         }
 
+        const eduMode = ctx.isEducationalMode ? (await ctx.isEducationalMode() === true) : false;
+
         const wb = await generateNamedExcelReport(ctx.pull, {
           reportType: args.reportType as ReportType,
           company: comp.company,
@@ -195,10 +200,11 @@ export function registerExcelReportTools(mcpServer: McpServer, ctx: ExcelToolCon
           titleOverride: args.titleOverride,
           fallbackFromDate,
           fallbackToDate,
+          educationalMode: eduMode,
         });
 
-        if (ctx.isEducationalMode && await ctx.isEducationalMode() === true) {
-          wb.warnings.push('Tally is running in Educational mode (dates restricted to 1st, 2nd, 31st). Quarter-end figures on the 30th may be truncated by Tally.');
+        if (eduMode && !wb.warnings.some(w => w.includes('Educational mode'))) {
+          wb.warnings.push('Tally is running in Educational mode (dates restricted to 1st, 2nd, 31st); period-end dates outside those days may be constrained by Tally.');
         }
 
         const delivery = storeOrSaveWorkbook(wb, ctx);
@@ -281,6 +287,7 @@ export function registerExcelReportTools(mcpServer: McpServer, ctx: ExcelToolCon
           company,
           sourceRef: args.tableID || 'DuckDB SELECT query',
           table: structured,
+          humanizeHeaders: true,
         });
 
         const delivery = storeOrSaveWorkbook(wb, ctx);

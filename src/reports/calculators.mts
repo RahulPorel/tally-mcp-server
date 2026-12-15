@@ -37,7 +37,22 @@ export interface GenerateReportOptions {
   mappingsOverride?: ReportMappings;
   fallbackFromDate?: string | null;
   fallbackToDate?: string | null;
+  /** True when Tally is running in Educational mode (only 1st, 2nd, 31st dates accepted). */
+  educationalMode?: boolean;
   now?: Date;
+}
+
+function isEduSafeDate(iso: string): boolean {
+  const day = Number(iso.slice(8, 10));
+  return day === 1 || day === 2 || day === 31;
+}
+
+function canUseEduSuffixDiff(period: ResolvedPeriod, educationalMode?: boolean): boolean {
+  return Boolean(educationalMode)
+    && period.quarters.length > 1
+    && period.quarters.some(q => !isEduSafeDate(q.toDate))
+    && period.quarters.every(q => isEduSafeDate(q.fromDate))
+    && isEduSafeDate(period.toDate);
 }
 
 interface PeriodLedgerRow {
@@ -947,7 +962,9 @@ async function collectQuarterlyPl(
   pull: TallyPullFn,
   company: string,
   period: ResolvedPeriod,
-  tree: Map<string, GroupInfo>
+  tree: Map<string, GroupInfo>,
+  opts?: GenerateReportOptions,
+  warnings?: string[]
 ): Promise<{
   ledgers: PlBucketedLedger[];
   openingStockSigned: number;
@@ -958,11 +975,39 @@ async function collectQuarterlyPl(
     .filter(l => l.is_revenue || tree.get(l.group_name.toLowerCase())?.bsPl === 'PL');
 
   const qData: Map<string, number>[] = [];
-  for (const q of period.quarters) {
-    const qRows = await pullPeriodLedgers(pull, company, q.fromDate, q.toDate);
-    const m = new Map<string, number>();
-    for (const r of qRows) m.set(r.ledger_name.toLowerCase(), r.period_amount);
-    qData.push(m);
+  if (canUseEduSuffixDiff(period, opts?.educationalMode)) {
+    // In Tally Educational mode, quarter-end dates like 30-Jun and 30-Sep are ignored by Tally,
+    // causing SVTODATE to fall back to period/FY end and double-count Q1/Q2. Since quarter start
+    // dates (1st) and period.toDate are EDU-valid, isolate each quarter as suffix[i] - suffix[i+1].
+    const suffixes: Map<string, number>[] = [];
+    for (let i = 0; i < period.quarters.length; i++) {
+      const q = period.quarters[i]!;
+      const rows = (i === 0 && q.fromDate === period.fromDate)
+        ? fullLedgers
+        : await pullPeriodLedgers(pull, company, q.fromDate, period.toDate);
+      const m = new Map<string, number>();
+      for (const r of rows) m.set(r.ledger_name.toLowerCase(), r.period_amount);
+      suffixes.push(m);
+    }
+    for (let i = 0; i < period.quarters.length; i++) {
+      const cur = suffixes[i]!;
+      const next = i + 1 < period.quarters.length ? suffixes[i + 1]! : undefined;
+      const keys = new Set<string>(cur.keys());
+      if (next) for (const k of next.keys()) keys.add(k);
+      const m = new Map<string, number>();
+      for (const k of keys) {
+        m.set(k, round2((cur.get(k) ?? 0) - (next?.get(k) ?? 0)));
+      }
+      qData.push(m);
+    }
+    warnings?.push('Tally Educational mode workaround applied: quarterly figures were isolated using quarter-start cumulative differences (01st to period end) so Q1-Q4 reconcile without 30th-date truncation.');
+  } else {
+    for (const q of period.quarters) {
+      const qRows = await pullPeriodLedgers(pull, company, q.fromDate, q.toDate);
+      const m = new Map<string, number>();
+      for (const r of qRows) m.set(r.ledger_name.toLowerCase(), r.period_amount);
+      qData.push(m);
+    }
   }
 
   // Pull full-period profit-loss to inspect Opening Stock / Closing Stock if inventory is used.
@@ -1035,7 +1080,7 @@ async function buildProfitAndLossReport(
   warnings: string[]
 ): Promise<GeneratedWorkbook> {
   const tree = await pullCoa(pull, company);
-  const pl = await collectQuarterlyPl(pull, company, period, tree);
+  const pl = await collectQuarterlyPl(pull, company, period, tree, opts, warnings);
   const title = opts.titleOverride || 'Profit & Loss Statement';
   const now = opts.now ?? new Date();
 
@@ -1052,7 +1097,226 @@ async function buildProfitAndLossReport(
   const totalIndExp = round2(indExp.reduce((s, r) => s + r.fyAmount, 0));
   const netProfit = round2(grossProfit + totalOthInc - totalIndExp);
 
-  // Sheet 1: Vertical P&L Statement
+  const groupLedgersDetailed = (list: PlBucketedLedger[], priorityOrder: string[] = []) => {
+    const byGroup = new Map<string, PlBucketedLedger[]>();
+    for (const l of list) {
+      const arr = byGroup.get(l.groupName) ?? [];
+      arr.push(l);
+      byGroup.set(l.groupName, arr);
+    }
+    return [...byGroup.entries()]
+      .map(([groupName, ledgers]) => {
+        const sortedLedgers = [...ledgers].sort((a, b) => Math.abs(b.fyAmount) - Math.abs(a.fyAmount) || a.ledgerName.localeCompare(b.ledgerName));
+        const total = round2(sortedLedgers.reduce((s, l) => s + l.fyAmount, 0));
+        return { groupName, ledgers: sortedLedgers, total };
+      })
+      .sort((a, b) => {
+        const ia = priorityOrder.findIndex(p => a.groupName.toLowerCase().includes(p));
+        const ib = priorityOrder.findIndex(p => b.groupName.toLowerCase().includes(p));
+        if (ia !== -1 || ib !== -1) return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+        return Math.abs(b.total) - Math.abs(a.total) || a.groupName.localeCompare(b.groupName);
+      });
+  };
+
+  // Sheet 1: Authentic Tally Horizontal T-Account ('Profit & Loss A/c' Detailed)
+  type SideRow =
+    | { kind: 'stock'; label: string; amount: number; formulaRef?: string }
+    | { kind: 'group'; label: string; amount: number; childCount: number }
+    | { kind: 'ledger'; label: string; amount: number };
+
+  const buildSideRows = (list: PlBucketedLedger[], priorityOrder: string[]): SideRow[] => {
+    const out: SideRow[] = [];
+    for (const grp of groupLedgersDetailed(list, priorityOrder)) {
+      out.push({ kind: 'group', label: grp.groupName, amount: grp.total, childCount: grp.ledgers.length });
+      for (const l of grp.ledgers) {
+        out.push({ kind: 'ledger', label: l.ledgerName, amount: l.fyAmount });
+      }
+    }
+    return out;
+  };
+
+  const tAcc = buildTitleRows(`Profit & Loss A/c — ${company}`, company, period, now, 6);
+  tAcc.rows.push([
+    { type: 'string', value: 'Particulars (Dr.)', style: 'header' },
+    { type: 'string', value: 'Amount', style: 'header' },
+    { type: 'string', value: 'Total', style: 'dividerHeader' },
+    { type: 'string', value: 'Particulars (Cr.)', style: 'header' },
+    { type: 'string', value: 'Amount', style: 'header' },
+    { type: 'string', value: 'Total', style: 'header' },
+  ]);
+
+  const appendPairedSide = (
+    drEntries: SideRow[],
+    crEntries: SideRow[],
+    headingDr: string,
+    headingCr: string
+  ): { dataStart: number; dataEnd: number } => {
+    tAcc.rows.push([
+      { type: 'string', value: headingDr, style: 'section' },
+      { type: 'string', value: '', style: 'section' },
+      { type: 'string', value: '', style: 'dividerSection' },
+      { type: 'string', value: headingCr, style: 'section' },
+      { type: 'string', value: '', style: 'section' },
+      { type: 'string', value: '', style: 'section' },
+    ]);
+    tAcc.merges.push(
+      { startRow: tAcc.rows.length, startCol: 1, endRow: tAcc.rows.length, endCol: 3 },
+      { startRow: tAcc.rows.length, startCol: 4, endRow: tAcc.rows.length, endCol: 6 },
+    );
+
+    const startRow = tAcc.rows.length + 1;
+    const count = Math.max(1, drEntries.length, crEntries.length);
+
+    const makeLeftCells = (entry: SideRow | undefined, rowNum: number): [CellInput, CellInput, CellInput] => {
+      if (!entry) return [{ type: 'string', value: '', style: 'text' }, { type: 'string', value: '', style: 'currency' }, { type: 'string', value: '', style: 'dividerText' }];
+      if (entry.kind === 'stock') {
+        const valCell: CellInput = entry.formulaRef
+          ? { type: 'formula', formula: entry.formulaRef, value: entry.amount, style: 'dividerCurrencyBold' }
+          : { type: 'number', value: entry.amount, style: 'dividerCurrencyBold' };
+        return [{ type: 'string', value: entry.label, style: 'textBold' }, { type: 'string', value: '', style: 'text' }, valCell];
+      }
+      if (entry.kind === 'group') {
+        const totalCell: CellInput = entry.childCount > 0
+          ? { type: 'formula', formula: `SUM(B${rowNum + 1}:B${rowNum + entry.childCount})`, value: entry.amount, style: 'dividerCurrencyBold' }
+          : { type: 'number', value: entry.amount, style: 'dividerCurrencyBold' };
+        return [{ type: 'string', value: entry.label, style: 'textBold' }, { type: 'string', value: '', style: 'text' }, totalCell];
+      }
+      return [{ type: 'string', value: entry.label, style: 'textIndent' }, { type: 'number', value: entry.amount, style: 'currency' }, { type: 'string', value: '', style: 'dividerText' }];
+    };
+
+    const makeRightCells = (entry: SideRow | undefined, rowNum: number): [CellInput, CellInput, CellInput] => {
+      if (!entry) return [{ type: 'string', value: '', style: 'text' }, { type: 'string', value: '', style: 'currency' }, { type: 'string', value: '', style: 'text' }];
+      if (entry.kind === 'stock') {
+        const valCell: CellInput = entry.formulaRef
+          ? { type: 'formula', formula: entry.formulaRef, value: entry.amount, style: 'currencyBold' }
+          : { type: 'number', value: entry.amount, style: 'currencyBold' };
+        return [{ type: 'string', value: entry.label, style: 'textBold' }, { type: 'string', value: '', style: 'text' }, valCell];
+      }
+      if (entry.kind === 'group') {
+        const totalCell: CellInput = entry.childCount > 0
+          ? { type: 'formula', formula: `SUM(E${rowNum + 1}:E${rowNum + entry.childCount})`, value: entry.amount, style: 'currencyBold' }
+          : { type: 'number', value: entry.amount, style: 'currencyBold' };
+        return [{ type: 'string', value: entry.label, style: 'textBold' }, { type: 'string', value: '', style: 'text' }, totalCell];
+      }
+      return [{ type: 'string', value: entry.label, style: 'textIndent' }, { type: 'number', value: entry.amount, style: 'currency' }, { type: 'string', value: '', style: 'text' }];
+    };
+
+    for (let i = 0; i < count; i++) {
+      const rowNum = startRow + i;
+      tAcc.rows.push([...makeLeftCells(drEntries[i], rowNum), ...makeRightCells(crEntries[i], rowNum)]);
+    }
+    return { dataStart: startRow, dataEnd: tAcc.rows.length };
+  };
+
+  // Part A: Trading Account
+  const drTrading: SideRow[] = [];
+  const openingStockDebit = round2(-pl.openingStockSigned);
+  if (openingStockDebit !== 0) {
+    drTrading.push({ kind: 'stock', label: 'Opening Stock', amount: openingStockDebit });
+  }
+  drTrading.push(...buildSideRows(dCost, ['purchase', 'direct']));
+
+  const crTrading: SideRow[] = [...buildSideRows(rev, ['sales', 'direct'])];
+  if (pl.closingStockSigned !== 0) {
+    crTrading.push({ kind: 'stock', label: 'Closing Stock', amount: pl.closingStockSigned });
+  }
+
+  const tradingSpan = appendPairedSide(
+    drTrading,
+    crTrading,
+    'Trading Account — Expenditure (Dr.)',
+    'Trading Account — Income (Cr.)'
+  );
+  const tradingLeftSum = `SUM(C${tradingSpan.dataStart}:C${tradingSpan.dataEnd})`;
+  const tradingRightSum = `SUM(F${tradingSpan.dataStart}:F${tradingSpan.dataEnd})`;
+  const gpCoRow = tAcc.rows.length + 1;
+
+  if (grossProfit >= 0) {
+    tAcc.rows.push([
+      { type: 'string', value: 'Gross Profit c/o', style: 'labelSubtotal' },
+      { type: 'string', value: '', style: 'labelSubtotal' },
+      { type: 'formula', formula: `IF(${tradingRightSum}-${tradingLeftSum}>0,${tradingRightSum}-${tradingLeftSum},0)`, value: grossProfit, style: 'dividerCurrencySubtotal' },
+      { type: 'string', value: '', style: 'text' },
+      { type: 'string', value: '', style: 'currency' },
+      { type: 'string', value: '', style: 'currency' },
+    ]);
+  } else {
+    tAcc.rows.push([
+      { type: 'string', value: '', style: 'text' },
+      { type: 'string', value: '', style: 'currency' },
+      { type: 'string', value: '', style: 'dividerText' },
+      { type: 'string', value: 'Gross Loss c/o', style: 'labelSubtotal' },
+      { type: 'string', value: '', style: 'labelSubtotal' },
+      { type: 'formula', formula: `IF(${tradingLeftSum}-${tradingRightSum}>0,${tradingLeftSum}-${tradingRightSum},0)`, value: round2(-grossProfit), style: 'currencySubtotal' },
+    ]);
+  }
+  const drTradingSumVal = round2(dCost.reduce((s, r) => s + r.fyAmount, 0) + openingStockDebit);
+  const crTradingSumVal = round2(totalRev + pl.closingStockSigned);
+  const tradingBalanceVal = Math.max(drTradingSumVal, crTradingSumVal);
+  tAcc.rows.push([
+    { type: 'string', value: 'Total (Trading A/c)', style: 'labelSubtotal' },
+    { type: 'string', value: '', style: 'labelSubtotal' },
+    { type: 'formula', formula: `SUM(C${tradingSpan.dataStart}:C${gpCoRow})`, value: tradingBalanceVal, style: 'dividerCurrencySubtotal' },
+    { type: 'string', value: 'Total (Trading A/c)', style: 'labelSubtotal' },
+    { type: 'string', value: '', style: 'labelSubtotal' },
+    { type: 'formula', formula: `SUM(F${tradingSpan.dataStart}:F${gpCoRow})`, value: tradingBalanceVal, style: 'currencySubtotal' },
+  ]);
+
+  tAcc.rows.push(['', '', { type: 'string', value: '', style: 'dividerText' }, '', '', '']);
+
+  // Part B: Net Profit & Loss Account
+  const drPl: SideRow[] = [];
+  if (grossProfit < 0) {
+    drPl.push({ kind: 'stock', label: 'Gross Loss b/f', amount: round2(-grossProfit), formulaRef: `F${gpCoRow}` });
+  }
+  drPl.push(...buildSideRows(indExp, ['indirect']));
+
+  const crPl: SideRow[] = [];
+  if (grossProfit >= 0) {
+    crPl.push({ kind: 'stock', label: 'Gross Profit b/f', amount: grossProfit, formulaRef: `C${gpCoRow}` });
+  }
+  crPl.push(...buildSideRows(othInc, ['indirect']));
+
+  const plSpan = appendPairedSide(
+    drPl,
+    crPl,
+    'Profit & Loss A/c — Indirect Expenses (Dr.)',
+    'Profit & Loss A/c — Gross Profit & Other Income (Cr.)'
+  );
+  const plLeftSum = `SUM(C${plSpan.dataStart}:C${plSpan.dataEnd})`;
+  const plRightSum = `SUM(F${plSpan.dataStart}:F${plSpan.dataEnd})`;
+  const npBalancingRow = tAcc.rows.length + 1;
+
+  if (netProfit >= 0) {
+    tAcc.rows.push([
+      { type: 'string', value: 'Nett Profit (Transferred to Capital A/c)', style: 'labelSubtotal' },
+      { type: 'string', value: '', style: 'labelSubtotal' },
+      { type: 'formula', formula: `IF(${plRightSum}-${plLeftSum}>0,${plRightSum}-${plLeftSum},0)`, value: netProfit, style: 'dividerCurrencySubtotal' },
+      { type: 'string', value: '', style: 'text' },
+      { type: 'string', value: '', style: 'currency' },
+      { type: 'string', value: '', style: 'currency' },
+    ]);
+  } else {
+    tAcc.rows.push([
+      { type: 'string', value: '', style: 'text' },
+      { type: 'string', value: '', style: 'currency' },
+      { type: 'string', value: '', style: 'dividerText' },
+      { type: 'string', value: 'Nett Loss', style: 'labelSubtotal' },
+      { type: 'string', value: '', style: 'labelSubtotal' },
+      { type: 'formula', formula: `IF(${plLeftSum}-${plRightSum}>0,${plLeftSum}-${plRightSum},0)`, value: round2(-netProfit), style: 'currencySubtotal' },
+    ]);
+  }
+  const plBalanceVal = Math.max(round2(Math.max(0, grossProfit) + totalOthInc), round2(Math.max(0, -grossProfit) + totalIndExp));
+  tAcc.rows.push([
+    { type: 'string', value: 'Total', style: 'labelTotal' },
+    { type: 'string', value: '', style: 'labelTotal' },
+    { type: 'formula', formula: `SUM(C${plSpan.dataStart}:C${npBalancingRow})`, value: plBalanceVal, style: 'dividerCurrencyTotal' },
+    { type: 'string', value: 'Total', style: 'labelTotal' },
+    { type: 'string', value: '', style: 'labelTotal' },
+    { type: 'formula', formula: `SUM(F${plSpan.dataStart}:F${npBalancingRow})`, value: plBalanceVal, style: 'currencyTotal' },
+  ]);
+
+  // Sheet 2: Vertical Industry-Standard P&L Statement (Detailed with Indented Ledgers)
   const s1 = buildTitleRows(title, company, period, now, 3);
   s1.rows.push([
     { type: 'string', value: 'Particulars', style: 'header' },
@@ -1061,44 +1325,71 @@ async function buildProfitAndLossReport(
   ]);
 
   let revTotalRow = 0;
-  const appendSection = (heading: string, items: Array<{ label: string; amount: number }>, totalLabel: string): number => {
+  const pctRefsToBackfill: number[] = [];
+  const appendDetailedSection = (
+    heading: string,
+    list: PlBucketedLedger[],
+    priorityOrder: string[],
+    totalLabel: string,
+    extraLines: Array<{ label: string; amount: number }> = []
+  ): number => {
     s1.rows.push([{ type: 'string', value: heading, style: 'section' }, '', '']);
     s1.merges.push({ startRow: s1.rows.length, startCol: 1, endRow: s1.rows.length, endCol: 3 });
-    const start = s1.rows.length + 1;
-    if (items.length === 0) {
-      s1.rows.push([{ type: 'string', value: '(No activity in period)', style: 'textMuted' }, { type: 'number', value: 0, style: 'currency' }, { type: 'number', value: 0, style: 'percent' }]);
-    } else {
-      items.forEach((it, idx) => {
-        const r = s1.rows.length + 1;
-        const z = idx % 2 === 1;
-        const pctRef = revTotalRow > 0 ? `IFERROR(B${r}/$B$${revTotalRow},0)` : '0';
+
+    const groups = groupLedgersDetailed(list, priorityOrder);
+    const sumCells: string[] = [];
+    let sectionTotal = 0;
+
+    for (const grp of groups) {
+      const grpRow = s1.rows.length + 1;
+      const childStart = grpRow + 1;
+      const childEnd = grpRow + grp.ledgers.length;
+      sectionTotal = round2(sectionTotal + grp.total);
+      sumCells.push(`B${grpRow}`);
+      const pctFormula = revTotalRow > 0 ? `IFERROR(B${grpRow}/$B$${revTotalRow},0)` : '0';
+      if (revTotalRow === 0) pctRefsToBackfill.push(grpRow);
+      s1.rows.push([
+        { type: 'string', value: grp.groupName, style: 'textBold' },
+        grp.ledgers.length > 0
+          ? { type: 'formula', formula: `SUM(B${childStart}:B${childEnd})`, value: grp.total, style: 'currencyBold' }
+          : { type: 'number', value: grp.total, style: 'currencyBold' },
+        { type: 'formula', formula: pctFormula, value: totalRev ? grp.total / totalRev : 0, style: 'percent' },
+      ]);
+      for (const l of grp.ledgers) {
+        const lr = s1.rows.length + 1;
+        const lPctFormula = revTotalRow > 0 ? `IFERROR(B${lr}/$B$${revTotalRow},0)` : '0';
+        if (revTotalRow === 0) pctRefsToBackfill.push(lr);
         s1.rows.push([
-          { type: 'string', value: it.label, style: z ? 'textZebra' : 'text' },
-          { type: 'number', value: it.amount, style: z ? 'currencyZebra' : 'currency' },
-          { type: 'formula', formula: pctRef, value: totalRev ? it.amount / totalRev : 0, style: 'percent' },
+          { type: 'string', value: l.ledgerName, style: 'textIndent' },
+          { type: 'number', value: l.fyAmount, style: 'currency' },
+          { type: 'formula', formula: lPctFormula, value: totalRev ? l.fyAmount / totalRev : 0, style: 'percent' },
         ]);
-      });
+      }
     }
-    const end = s1.rows.length;
-    const sumVal = round2(items.reduce((s, it) => s + it.amount, 0));
+
+    for (const sl of extraLines) {
+      const sr = s1.rows.length + 1;
+      sectionTotal = round2(sectionTotal + sl.amount);
+      sumCells.push(`B${sr}`);
+      s1.rows.push([
+        { type: 'string', value: sl.label, style: 'textBold' },
+        { type: 'number', value: sl.amount, style: 'currency' },
+        { type: 'formula', formula: revTotalRow > 0 ? `IFERROR(B${sr}/$B$${revTotalRow},0)` : '0', value: totalRev ? sl.amount / totalRev : 0, style: 'percent' },
+      ]);
+    }
+
     const tRow = s1.rows.length + 1;
+    const sumExpr = sumCells.length > 0 ? sumCells.join('+') : '0';
     s1.rows.push([
       { type: 'string', value: totalLabel, style: 'labelSubtotal' },
-      { type: 'formula', formula: `SUM(B${start}:B${end})`, value: sumVal, style: 'currencySubtotal' },
-      { type: 'formula', formula: revTotalRow > 0 ? `IFERROR(B${tRow}/$B$${revTotalRow},0)` : (totalLabel === 'Total Revenue' ? '1' : '0'), value: totalRev ? sumVal / totalRev : 0, style: 'percentSubtotal' },
+      { type: 'formula', formula: sumExpr, value: sectionTotal, style: 'currencySubtotal' },
+      { type: 'formula', formula: revTotalRow > 0 ? `IFERROR(B${tRow}/$B$${revTotalRow},0)` : (totalLabel === 'Total Revenue' ? '1' : '0'), value: totalRev ? sectionTotal / totalRev : 0, style: 'percentSubtotal' },
     ]);
     return tRow;
   };
 
-  const groupRollup = (list: PlBucketedLedger[]) => {
-    const m = new Map<string, number>();
-    for (const l of list) m.set(l.groupName, round2((m.get(l.groupName) ?? 0) + l.fyAmount));
-    return [...m.entries()].map(([label, amount]) => ({ label, amount })).sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount));
-  };
-
-  revTotalRow = appendSection('I. Revenue from Operations', groupRollup(rev), 'Total Revenue');
-  // Fix revenue % formulas now that revTotalRow is known.
-  for (let r = 6; r < revTotalRow; r++) {
+  revTotalRow = appendDetailedSection('I. Revenue from Operations', rev, ['sales', 'direct'], 'Total Revenue');
+  for (const r of pctRefsToBackfill) {
     const row = s1.rows[r - 1]!;
     if (row[2] && typeof row[2] === 'object' && 'formula' in row[2]) {
       row[2].formula = `IFERROR(B${r}/$B$${revTotalRow},0)`;
@@ -1110,10 +1401,10 @@ async function buildProfitAndLossReport(
     revRowObj[2].value = totalRev ? 1 : 0;
   }
 
-  const directItems = groupRollup(dCost);
-  if (pl.openingStockSigned !== 0) directItems.unshift({ label: 'Opening Stock', amount: round2(-pl.openingStockSigned) });
-  if (pl.closingStockSigned !== 0) directItems.push({ label: 'Less: Closing Stock', amount: round2(-pl.closingStockSigned) });
-  const directRow = appendSection('II. Direct Costs / Cost of Goods & Services', directItems, 'Total Direct Costs');
+  const stockLines: Array<{ label: string; amount: number }> = [];
+  if (pl.openingStockSigned !== 0) stockLines.push({ label: 'Opening Stock', amount: round2(-pl.openingStockSigned) });
+  if (pl.closingStockSigned !== 0) stockLines.push({ label: 'Less: Closing Stock', amount: round2(-pl.closingStockSigned) });
+  const directRow = appendDetailedSection('II. Direct Costs / Cost of Goods & Services', dCost, ['purchase', 'direct'], 'Total Direct Costs', stockLines);
 
   const gpRow = s1.rows.length + 1;
   s1.rows.push([
@@ -1122,8 +1413,8 @@ async function buildProfitAndLossReport(
     { type: 'formula', formula: `IFERROR(B${gpRow}/$B$${revTotalRow},0)`, value: totalRev ? grossProfit / totalRev : 0, style: 'percentSubtotal' },
   ]);
 
-  const othIncRow = appendSection('III. Other / Indirect Income', groupRollup(othInc), 'Total Other Income');
-  const indExpRow = appendSection('IV. Indirect / Operating Expenses', groupRollup(indExp), 'Total Indirect Expenses');
+  const othIncRow = appendDetailedSection('III. Other / Indirect Income', othInc, ['indirect'], 'Total Other Income');
+  const indExpRow = appendDetailedSection('IV. Indirect / Operating Expenses', indExp, ['indirect'], 'Total Indirect Expenses');
 
   const npRow = s1.rows.length + 1;
   s1.rows.push([
@@ -1132,7 +1423,7 @@ async function buildProfitAndLossReport(
     { type: 'formula', formula: `IFERROR(B${npRow}/$B$${revTotalRow},0)`, value: totalRev ? netProfit / totalRev : 0, style: 'percentTotal' },
   ]);
 
-  // Sheet 2: Quarterly Comparison
+  // Sheet 3: Quarterly Comparison
   const qCount = period.quarters.length;
   const totalCol = qCount + 2;
   const s2 = buildTitleRows(`${title} - Quarterly Comparison`, company, period, now, totalCol);
@@ -1170,7 +1461,7 @@ async function buildProfitAndLossReport(
   const qrInd = pushQRow('Indirect Expenses', qInd, 'text', 'currency');
   pushQRow('Net Operating Profit (excl. stock adj.)', qNp, 'labelTotal', 'currencyTotal', `{C}${qrGp}+{C}${qrOth}-{C}${qrInd}`);
 
-  // Sheet 3: Ledger Schedule
+  // Sheet 4: Ledger Schedule
   const s3 = buildTitleRows(`${title} - Ledger Schedule`, company, period, now, qCount + 4);
   s3.rows.push([
     { type: 'string', value: 'Section', style: 'header' },
@@ -1190,17 +1481,21 @@ async function buildProfitAndLossReport(
     const r = s3.rows.length + 1;
     const z = i % 2 === 1;
     const endL = cellRef(1, 3 + qCount).replace(/\d+$/, '');
+    const qSum = round2(l.qAmounts.reduce((s, x) => s + x, 0));
     s3.rows.push([
       { type: 'string', value: bucketLabels[l.bucket], style: z ? 'textZebra' : 'text' },
       { type: 'string', value: l.groupName, style: z ? 'textZebra' : 'text' },
       { type: 'string', value: l.ledgerName, style: z ? 'textZebra' : 'text' },
       ...l.qAmounts.map(v => ({ type: 'number' as const, value: v, style: (z ? 'currencyZebra' : 'currency') as 'currency' | 'currencyZebra' })),
-      { type: 'formula', formula: `SUM(D${r}:${endL}${r})`, value: l.fyAmount, style: z ? 'currencyZebra' : 'currency' },
+      { type: 'formula', formula: `SUM(D${r}:${endL}${r})`, value: qSum, style: z ? 'currencyZebra' : 'currency' },
     ]);
   });
 
+  const qRevSum = round2(qRev.reduce((s, x) => s + x, 0));
+  const qVariance = round2(qRevSum - totalRev);
   const variance = round2(netProfit - pl.tallyNetProfit);
   const sheets: SheetSpec[] = [
+    { name: 'Profit & Loss (Tally)', rows: tAcc.rows, merges: tAcc.merges, freezeRow: 4, colWidths: [34, 16, 18, 34, 16, 18] },
     { name: 'P&L Statement', rows: s1.rows, merges: s1.merges, freezeRow: 4, colWidths: [44, 20, 16] },
     { name: 'Quarterly Comparison', rows: s2.rows, merges: s2.merges, freezeRow: 4, colWidths: [34, ...period.quarters.map(() => 20), 20] },
     {
@@ -1216,6 +1511,7 @@ async function buildProfitAndLossReport(
       { check: 'Total Direct Costs (incl. Stock)', value: totalDirect, status: 'OK', note: `${dCost.length} ledger(s)` },
       { check: 'Gross Profit', value: grossProfit, status: 'OK', note: totalRev ? `Margin ${((grossProfit / totalRev) * 100).toFixed(1)}%` : 'Zero revenue' },
       { check: 'Net Profit (Statement)', value: netProfit, status: 'OK', note: `${pl.ledgers.length} P&L ledgers` },
+      { check: 'Quarterly Revenue Sum vs Full Period', value: qVariance, status: Math.abs(qVariance) <= 1 ? 'OK' : 'WARN', note: Math.abs(qVariance) <= 1 ? 'Quarters reconcile to full period' : `Quarterly sum (${qRevSum.toFixed(2)}) differs from full period (${totalRev.toFixed(2)})` },
       { check: 'Tally P&L Signed Total', value: pl.tallyNetProfit, status: Math.abs(variance) <= 1 ? 'OK' : 'WARN', note: `Variance = ${variance.toFixed(2)}` },
     ], warnings),
   ];
@@ -1542,19 +1838,19 @@ async function buildSegmentProfitabilityReport(
 ): Promise<GeneratedWorkbook> {
   const rule = mappings.segments[segmentKey];
   const tree = await pullCoa(pull, company);
-  const pl = await collectQuarterlyPl(pull, company, period, tree);
+  const pl = await collectQuarterlyPl(pull, company, period, tree, opts, warnings);
 
   // Also check Cost Centres (best-effort, never fails if company doesn't use Cost Centres).
   const ccMatchedRows: Array<{ name: string; category: string; qNet: number[]; fyNet: number }> = [];
   const ccByQ: Map<string, { category: string; net: number }>[] = [];
   let ccPullAvailable = false;
-  for (const q of period.quarters) {
+  const pullCcMap = async (fromDate: string, toDate: string) => {
     const resp = await pull(
       'cost-centre-summary',
       new Map<string, any>([
         ['targetCompany', company],
-        ['fromDate', q.fromDate],
-        ['toDate', q.toDate],
+        ['fromDate', fromDate],
+        ['toDate', toDate],
       ])
     );
     const map = new Map<string, { category: string; net: number }>();
@@ -1568,7 +1864,26 @@ async function buildSegmentProfitabilityReport(
         map.set(name, { category: String(r.category ?? '').trim(), net });
       }
     }
-    ccByQ.push(map);
+    return map;
+  };
+  if (canUseEduSuffixDiff(period, opts.educationalMode)) {
+    const ccSuffixes: Map<string, { category: string; net: number }>[] = [];
+    for (const q of period.quarters) {
+      ccSuffixes.push(await pullCcMap(q.fromDate, period.toDate));
+    }
+    for (let i = 0; i < period.quarters.length; i++) {
+      const cur = ccSuffixes[i]!;
+      const next = i + 1 < period.quarters.length ? ccSuffixes[i + 1]! : undefined;
+      const m = new Map<string, { category: string; net: number }>();
+      for (const [name, info] of cur) {
+        m.set(name, { category: info.category, net: round2(info.net - (next?.get(name)?.net ?? 0)) });
+      }
+      ccByQ.push(m);
+    }
+  } else {
+    for (const q of period.quarters) {
+      ccByQ.push(await pullCcMap(q.fromDate, q.toDate));
+    }
   }
   if (ccPullAvailable) {
     const allCcNames = new Set<string>();
@@ -1702,7 +2017,7 @@ async function buildSegmentProfitabilityReport(
       { type: 'string', value: m.ledger.groupName, style: z ? 'textZebra' : 'text' },
       { type: 'string', value: m.reason, style: z ? 'textZebra' : 'text' },
       ...m.ledger.qAmounts.map(v => ({ type: 'number' as const, value: v, style: (z ? 'currencyZebra' : 'currency') as 'currency' | 'currencyZebra' })),
-      { type: 'formula', formula: `SUM(E${r}:${endL2}${r})`, value: m.ledger.fyAmount, style: z ? 'currencyZebra' : 'currency' },
+      { type: 'formula', formula: `SUM(E${r}:${endL2}${r})`, value: round2(m.ledger.qAmounts.reduce((s, x) => s + x, 0)), style: z ? 'currencyZebra' : 'currency' },
     ]);
   });
 
@@ -1724,7 +2039,7 @@ async function buildSegmentProfitabilityReport(
       { type: 'string', value: u.groupName, style: z ? 'textZebra' : 'text' },
       { type: 'string', value: u.ledgerName, style: z ? 'textZebra' : 'text' },
       ...u.qAmounts.map(v => ({ type: 'number' as const, value: v, style: (z ? 'currencyZebra' : 'currency') as 'currency' | 'currencyZebra' })),
-      { type: 'formula', formula: `SUM(D${r}:${endL3}${r})`, value: u.fyAmount, style: z ? 'currencyZebra' : 'currency' },
+      { type: 'formula', formula: `SUM(D${r}:${endL3}${r})`, value: round2(u.qAmounts.reduce((s, x) => s + x, 0)), style: z ? 'currencyZebra' : 'currency' },
     ]);
   });
 
@@ -1822,7 +2137,7 @@ async function buildExpenseSheetQuarterlyReport(
   warnings: string[]
 ): Promise<GeneratedWorkbook> {
   const tree = await pullCoa(pull, company);
-  const pl = await collectQuarterlyPl(pull, company, period, tree);
+  const pl = await collectQuarterlyPl(pull, company, period, tree, opts, warnings);
 
   const expenseLedgers = pl.ledgers.filter(l => {
     const groups = [...mappings.expenseGroups];
@@ -1864,7 +2179,7 @@ async function buildExpenseSheetQuarterlyReport(
       { type: 'string', value: l.groupName, style: z ? 'textZebra' : 'text' },
       { type: 'string', value: l.ledgerName, style: z ? 'textZebra' : 'text' },
       ...l.qAmounts.map(v => ({ type: 'number' as const, value: v, style: (z ? 'currencyZebra' : 'currency') as 'currency' | 'currencyZebra' })),
-      { type: 'formula', formula: `SUM(D${r}:${lastQCol}${r})`, value: l.fyAmount, style: z ? 'currencyZebra' : 'currency' },
+      { type: 'formula', formula: `SUM(D${r}:${lastQCol}${r})`, value: round2(l.qAmounts.reduce((s, x) => s + x, 0)), style: z ? 'currencyZebra' : 'currency' },
       { type: 'formula', formula: `IFERROR(${totColLetter}${r}/$${totColLetter}$${totRowNum},0)`, value: totalExpenses ? l.fyAmount / totalExpenses : 0, style: 'percent' },
     ]);
   });

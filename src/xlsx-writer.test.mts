@@ -108,3 +108,53 @@ test('buildExcelFromStructuredTable generates data and metadata sheets with tota
   assert.equal(t.rows[6]!.cells[0], 'Total');
   assert.equal(t.rows[6]!.cells[1], 175000);
 });
+
+test('buildExcelFromStructuredTable renders Tally Dr/Cr format and Group Summary for Trial Balance tables', () => {
+  const wb = buildExcelFromStructuredTable({
+    title: 'Trial Balance',
+    company: 'Sandbox Co',
+    sourceRef: 't_tb1',
+    table: {
+      columns: [
+        { name: 'ledger_name', type: 'string' },
+        { name: 'group_name', type: 'string' },
+        { name: 'opening_balance', type: 'number' },
+        { name: 'net_debit', type: 'number' },
+        { name: 'net_credit', type: 'number' },
+        { name: 'closing_balance', type: 'number' },
+      ],
+      rows: [
+        ['Cash', 'Cash-in-Hand', -10000, 50000, 15000, -45000],
+        ['M365 Service Billing', 'Direct Incomes', 0, 0, 50000, 50000],
+        ['Office Rent', 'Indirect Expenses', 0, 15000, 0, -15000],
+        ['Profit & Loss A/c', '', 0, 0, 0, 35000],
+        ['Share Capital', 'Capital Account', 10000, 0, 0, 10000],
+      ],
+    },
+  });
+
+  assert.deepEqual(wb.sheets, ['Report Data', 'Group Summary', 'Metadata']);
+  assert.equal(wb.summary.openingDebitTotal, 10000);
+  assert.equal(wb.summary.openingCreditTotal, 10000);
+  assert.equal(wb.summary.closingDebitTotal, 60000);
+  assert.equal(wb.summary.closingCreditTotal, 60000);
+  const tb = readXlsx(wb.buffer, 'Report Data');
+  assert.equal(tb.rows[3]!.cells[0], 'Particulars');
+  assert.equal(tb.rows[3]!.cells[4], 'Transactions Debit');
+  // Cash: Opening Debit 10k, Txn Debit 50k, Txn Credit 15k, Closing Debit 45k
+  assert.equal(tb.rows[4]!.cells[0], 'Cash');
+  assert.equal(tb.rows[4]!.cells[2], 10000);
+  assert.equal(tb.rows[4]!.cells[4], 50000);
+  assert.equal(tb.rows[4]!.cells[5], 15000);
+  assert.equal(tb.rows[4]!.cells[6], 45000);
+  assert.equal(tb.rows[4]!.cells[7], 0);
+  // Totals balance cleanly (positive Debits == Credits, Profit & Loss A/c current net profit not double-counted)
+  assert.equal(tb.rows[9]!.cells[0], 'Grand Total');
+  assert.equal(tb.rows[9]!.cells[2], 10000);
+  assert.equal(tb.rows[9]!.cells[3], 10000);
+  assert.equal(tb.rows[9]!.cells[4], 65000);
+  assert.equal(tb.rows[9]!.cells[5], 65000);
+  assert.equal(tb.rows[9]!.cells[6], 60000);
+  assert.equal(tb.rows[9]!.cells[7], 60000);
+  assert.ok(readXlsx(wb.buffer, 'Group Summary').rows.length >= 10);
+});

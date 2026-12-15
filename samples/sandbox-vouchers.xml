@@ -1,0 +1,793 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ENVELOPE>
+  <HEADER>
+    <TALLYREQUEST>Import Data</TALLYREQUEST>
+  </HEADER>
+  <BODY>
+    <IMPORTDATA>
+      <REQUESTDESC>
+        <REPORTNAME>Vouchers</REPORTNAME>
+      </REQUESTDESC>
+      <REQUESTDATA>
+        <TALLYMESSAGE xmlns:UDF="TallyUDF">
+          <VOUCHER VCHTYPE="Receipt" ACTION="Create">
+            <DATE>20260401</DATE>
+            <EFFECTIVEDATE>20260401</EFFECTIVEDATE>
+            <VOUCHERTYPENAME>Receipt</VOUCHERTYPENAME>
+            <VOUCHERNUMBER>RCPT-001</VOUCHERNUMBER>
+            <NARRATION>Initial equity capital infusion into HDFC Current Account</NARRATION>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>HDFC Current Account</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+              <AMOUNT>-1500000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>Share Capital</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>1500000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+          </VOUCHER>
+
+          <VOUCHER VCHTYPE="Contra" ACTION="Create">
+            <DATE>20260401</DATE>
+            <EFFECTIVEDATE>20260401</EFFECTIVEDATE>
+            <VOUCHERTYPENAME>Contra</VOUCHERTYPENAME>
+            <VOUCHERNUMBER>CNT-001</VOUCHERNUMBER>
+            <NARRATION>Cash withdrawal for office petty cash</NARRATION>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>Cash</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+              <AMOUNT>-50000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>HDFC Current Account</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>50000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+          </VOUCHER>
+
+          <VOUCHER VCHTYPE="Payment" ACTION="Create">
+            <DATE>20260402</DATE>
+            <EFFECTIVEDATE>20260402</EFFECTIVEDATE>
+            <VOUCHERTYPENAME>Payment</VOUCHERTYPENAME>
+            <VOUCHERNUMBER>PAY-001</VOUCHERNUMBER>
+            <NARRATION>Placed surplus treasury funds in HDFC Fixed Deposit</NARRATION>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>HDFC Fixed Deposit</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+              <AMOUNT>-400000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>HDFC Current Account</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>400000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+          </VOUCHER>
+
+          <VOUCHER VCHTYPE="Sales" ACTION="Create">
+            <DATE>20260402</DATE>
+            <EFFECTIVEDATE>20260402</EFFECTIVEDATE>
+            <VOUCHERTYPENAME>Sales</VOUCHERTYPENAME>
+            <VOUCHERNUMBER>INV-Q1-01</VOUCHERNUMBER>
+            <PARTYLEDGERNAME>Acme Enterprises Pvt Ltd</PARTYLEDGERNAME>
+            <REFERENCE>INV-Q1-01</REFERENCE>
+            <NARRATION>Q1 M365 Business Premium annual seat billing</NARRATION>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>Acme Enterprises Pvt Ltd</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+              <AMOUNT>-240000</AMOUNT>
+              <BILLALLOCATIONS.LIST>
+                <NAME>INV-Q1-01</NAME>
+                <BILLTYPE>New Ref</BILLTYPE>
+                <AMOUNT>-240000</AMOUNT>
+              </BILLALLOCATIONS.LIST>
+            </ALLLEDGERENTRIES.LIST>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>M365 Service Billing</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>240000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+          </VOUCHER>
+
+          <VOUCHER VCHTYPE="Purchase" ACTION="Create">
+            <DATE>20260402</DATE>
+            <EFFECTIVEDATE>20260402</EFFECTIVEDATE>
+            <VOUCHERTYPENAME>Purchase</VOUCHERTYPENAME>
+            <VOUCHERNUMBER>PUR-Q1-01</VOUCHERNUMBER>
+            <PARTYLEDGERNAME>Cloud Distributor India</PARTYLEDGERNAME>
+            <REFERENCE>PUR-Q1-01</REFERENCE>
+            <NARRATION>Q1 M365 distributor license procurement</NARRATION>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>M365 License Cost</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+              <AMOUNT>-145000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>Cloud Distributor India</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>145000</AMOUNT>
+              <BILLALLOCATIONS.LIST>
+                <NAME>PUR-Q1-01</NAME>
+                <BILLTYPE>New Ref</BILLTYPE>
+                <AMOUNT>145000</AMOUNT>
+              </BILLALLOCATIONS.LIST>
+            </ALLLEDGERENTRIES.LIST>
+          </VOUCHER>
+
+          <VOUCHER VCHTYPE="Payment" ACTION="Create">
+            <DATE>20260402</DATE>
+            <EFFECTIVEDATE>20260402</EFFECTIVEDATE>
+            <VOUCHERTYPENAME>Payment</VOUCHERTYPENAME>
+            <VOUCHERNUMBER>PAY-002</VOUCHERNUMBER>
+            <NARRATION>Q1 Office Rent paid via NEFT</NARRATION>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>Office Rent</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+              <AMOUNT>-45000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>HDFC Current Account</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>45000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+          </VOUCHER>
+
+          <VOUCHER VCHTYPE="Sales" ACTION="Create">
+            <DATE>20260501</DATE>
+            <EFFECTIVEDATE>20260501</EFFECTIVEDATE>
+            <VOUCHERTYPENAME>Sales</VOUCHERTYPENAME>
+            <VOUCHERNUMBER>INV-Q1-02</VOUCHERNUMBER>
+            <PARTYLEDGERNAME>BlueWave Tech LLP</PARTYLEDGERNAME>
+            <REFERENCE>INV-Q1-02</REFERENCE>
+            <NARRATION>Q1 IT Security SOC &amp; EDR onboarding services</NARRATION>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>BlueWave Tech LLP</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+              <AMOUNT>-180000</AMOUNT>
+              <BILLALLOCATIONS.LIST>
+                <NAME>INV-Q1-02</NAME>
+                <BILLTYPE>New Ref</BILLTYPE>
+                <AMOUNT>-180000</AMOUNT>
+              </BILLALLOCATIONS.LIST>
+            </ALLLEDGERENTRIES.LIST>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>IT Security Service Billing</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>180000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+          </VOUCHER>
+
+          <VOUCHER VCHTYPE="Purchase" ACTION="Create">
+            <DATE>20260501</DATE>
+            <EFFECTIVEDATE>20260501</EFFECTIVEDATE>
+            <VOUCHERTYPENAME>Purchase</VOUCHERTYPENAME>
+            <VOUCHERNUMBER>PUR-Q1-02</VOUCHERNUMBER>
+            <PARTYLEDGERNAME>SecOps Vendor Pvt Ltd</PARTYLEDGERNAME>
+            <REFERENCE>PUR-Q1-02</REFERENCE>
+            <NARRATION>Q1 EDR security seat licenses</NARRATION>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>IT Security License Cost</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+              <AMOUNT>-75000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>SecOps Vendor Pvt Ltd</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>75000</AMOUNT>
+              <BILLALLOCATIONS.LIST>
+                <NAME>PUR-Q1-02</NAME>
+                <BILLTYPE>New Ref</BILLTYPE>
+                <AMOUNT>75000</AMOUNT>
+              </BILLALLOCATIONS.LIST>
+            </ALLLEDGERENTRIES.LIST>
+          </VOUCHER>
+
+          <VOUCHER VCHTYPE="Receipt" ACTION="Create">
+            <DATE>20260501</DATE>
+            <EFFECTIVEDATE>20260501</EFFECTIVEDATE>
+            <VOUCHERTYPENAME>Receipt</VOUCHERTYPENAME>
+            <VOUCHERNUMBER>RCPT-002</VOUCHERNUMBER>
+            <PARTYLEDGERNAME>Acme Enterprises Pvt Ltd</PARTYLEDGERNAME>
+            <REFERENCE>UTR-Q1-ACME</REFERENCE>
+            <NARRATION>Payment received from Acme Enterprises against INV-Q1-01</NARRATION>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>HDFC Current Account</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+              <AMOUNT>-240000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>Acme Enterprises Pvt Ltd</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>240000</AMOUNT>
+              <BILLALLOCATIONS.LIST>
+                <NAME>INV-Q1-01</NAME>
+                <BILLTYPE>Agst Ref</BILLTYPE>
+                <AMOUNT>240000</AMOUNT>
+              </BILLALLOCATIONS.LIST>
+            </ALLLEDGERENTRIES.LIST>
+          </VOUCHER>
+
+          <VOUCHER VCHTYPE="Payment" ACTION="Create">
+            <DATE>20260502</DATE>
+            <EFFECTIVEDATE>20260502</EFFECTIVEDATE>
+            <VOUCHERTYPENAME>Payment</VOUCHERTYPENAME>
+            <VOUCHERNUMBER>PAY-003</VOUCHERNUMBER>
+            <PARTYLEDGERNAME>Cloud Distributor India</PARTYLEDGERNAME>
+            <REFERENCE>NEFT-Q1-CLOUD</REFERENCE>
+            <NARRATION>Settled PUR-Q1-01 with Cloud Distributor India</NARRATION>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>Cloud Distributor India</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+              <AMOUNT>-145000</AMOUNT>
+              <BILLALLOCATIONS.LIST>
+                <NAME>PUR-Q1-01</NAME>
+                <BILLTYPE>Agst Ref</BILLTYPE>
+                <AMOUNT>-145000</AMOUNT>
+              </BILLALLOCATIONS.LIST>
+            </ALLLEDGERENTRIES.LIST>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>HDFC Current Account</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>145000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+          </VOUCHER>
+
+          <VOUCHER VCHTYPE="Payment" ACTION="Create">
+            <DATE>20260502</DATE>
+            <EFFECTIVEDATE>20260502</EFFECTIVEDATE>
+            <VOUCHERTYPENAME>Payment</VOUCHERTYPENAME>
+            <VOUCHERNUMBER>PAY-004</VOUCHERNUMBER>
+            <NARRATION>Q1 Staff Salaries paid via bank transfer</NARRATION>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>Salaries and Wages</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+              <AMOUNT>-160000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>HDFC Current Account</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>160000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+          </VOUCHER>
+
+          <VOUCHER VCHTYPE="Sales" ACTION="Create">
+            <DATE>20260601</DATE>
+            <EFFECTIVEDATE>20260601</EFFECTIVEDATE>
+            <VOUCHERTYPENAME>Sales</VOUCHERTYPENAME>
+            <VOUCHERNUMBER>INV-Q1-03</VOUCHERNUMBER>
+            <PARTYLEDGERNAME>Vertex Healthcare Ltd</PARTYLEDGERNAME>
+            <REFERENCE>INV-Q1-03</REFERENCE>
+            <NARRATION>Q1 SI &amp; FMS campus network deployment and managed support</NARRATION>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>Vertex Healthcare Ltd</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+              <AMOUNT>-320000</AMOUNT>
+              <BILLALLOCATIONS.LIST>
+                <NAME>INV-Q1-03</NAME>
+                <BILLTYPE>New Ref</BILLTYPE>
+                <AMOUNT>-320000</AMOUNT>
+              </BILLALLOCATIONS.LIST>
+            </ALLLEDGERENTRIES.LIST>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>SI &amp; FMS Service Billing</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>320000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+          </VOUCHER>
+
+          <VOUCHER VCHTYPE="Purchase" ACTION="Create">
+            <DATE>20260601</DATE>
+            <EFFECTIVEDATE>20260601</EFFECTIVEDATE>
+            <VOUCHERTYPENAME>Purchase</VOUCHERTYPENAME>
+            <VOUCHERNUMBER>PUR-Q1-03</VOUCHERNUMBER>
+            <PARTYLEDGERNAME>Hardware Partner LLP</PARTYLEDGERNAME>
+            <REFERENCE>PUR-Q1-03</REFERENCE>
+            <NARRATION>Q1 SI &amp; FMS field engineering and hardware integration cost</NARRATION>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>SI &amp; FMS Delivery Cost</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+              <AMOUNT>-190000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>Hardware Partner LLP</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>190000</AMOUNT>
+              <BILLALLOCATIONS.LIST>
+                <NAME>PUR-Q1-03</NAME>
+                <BILLTYPE>New Ref</BILLTYPE>
+                <AMOUNT>190000</AMOUNT>
+              </BILLALLOCATIONS.LIST>
+            </ALLLEDGERENTRIES.LIST>
+          </VOUCHER>
+
+          <VOUCHER VCHTYPE="Sales" ACTION="Create">
+            <DATE>20260701</DATE>
+            <EFFECTIVEDATE>20260701</EFFECTIVEDATE>
+            <VOUCHERTYPENAME>Sales</VOUCHERTYPENAME>
+            <VOUCHERNUMBER>INV-Q2-01</VOUCHERNUMBER>
+            <PARTYLEDGERNAME>Acme Enterprises Pvt Ltd</PARTYLEDGERNAME>
+            <REFERENCE>INV-Q2-01</REFERENCE>
+            <NARRATION>Q2 M365 seat expansion and tenant management</NARRATION>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>Acme Enterprises Pvt Ltd</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+              <AMOUNT>-265000</AMOUNT>
+              <BILLALLOCATIONS.LIST>
+                <NAME>INV-Q2-01</NAME>
+                <BILLTYPE>New Ref</BILLTYPE>
+                <AMOUNT>-265000</AMOUNT>
+              </BILLALLOCATIONS.LIST>
+            </ALLLEDGERENTRIES.LIST>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>M365 Service Billing</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>265000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+          </VOUCHER>
+
+          <VOUCHER VCHTYPE="Purchase" ACTION="Create">
+            <DATE>20260701</DATE>
+            <EFFECTIVEDATE>20260701</EFFECTIVEDATE>
+            <VOUCHERTYPENAME>Purchase</VOUCHERTYPENAME>
+            <VOUCHERNUMBER>PUR-Q2-01</VOUCHERNUMBER>
+            <PARTYLEDGERNAME>Cloud Distributor India</PARTYLEDGERNAME>
+            <REFERENCE>PUR-Q2-01</REFERENCE>
+            <NARRATION>Q2 M365 license procurement</NARRATION>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>M365 License Cost</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+              <AMOUNT>-158000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>Cloud Distributor India</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>158000</AMOUNT>
+              <BILLALLOCATIONS.LIST>
+                <NAME>PUR-Q2-01</NAME>
+                <BILLTYPE>New Ref</BILLTYPE>
+                <AMOUNT>158000</AMOUNT>
+              </BILLALLOCATIONS.LIST>
+            </ALLLEDGERENTRIES.LIST>
+          </VOUCHER>
+
+          <VOUCHER VCHTYPE="Payment" ACTION="Create">
+            <DATE>20260702</DATE>
+            <EFFECTIVEDATE>20260702</EFFECTIVEDATE>
+            <VOUCHERTYPENAME>Payment</VOUCHERTYPENAME>
+            <VOUCHERNUMBER>PAY-005</VOUCHERNUMBER>
+            <NARRATION>Invested surplus cash into Liquid Mutual Fund</NARRATION>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>Liquid Mutual Fund</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+              <AMOUNT>-250000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>HDFC Current Account</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>250000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+          </VOUCHER>
+
+          <VOUCHER VCHTYPE="Sales" ACTION="Create">
+            <DATE>20260801</DATE>
+            <EFFECTIVEDATE>20260801</EFFECTIVEDATE>
+            <VOUCHERTYPENAME>Sales</VOUCHERTYPENAME>
+            <VOUCHERNUMBER>INV-Q2-02</VOUCHERNUMBER>
+            <PARTYLEDGERNAME>BlueWave Tech LLP</PARTYLEDGERNAME>
+            <REFERENCE>INV-Q2-02</REFERENCE>
+            <NARRATION>Q2 IT Security firewall monitoring &amp; VAPT</NARRATION>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>BlueWave Tech LLP</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+              <AMOUNT>-220000</AMOUNT>
+              <BILLALLOCATIONS.LIST>
+                <NAME>INV-Q2-02</NAME>
+                <BILLTYPE>New Ref</BILLTYPE>
+                <AMOUNT>-220000</AMOUNT>
+              </BILLALLOCATIONS.LIST>
+            </ALLLEDGERENTRIES.LIST>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>IT Security Service Billing</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>220000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+          </VOUCHER>
+
+          <VOUCHER VCHTYPE="Purchase" ACTION="Create">
+            <DATE>20260801</DATE>
+            <EFFECTIVEDATE>20260801</EFFECTIVEDATE>
+            <VOUCHERTYPENAME>Purchase</VOUCHERTYPENAME>
+            <VOUCHERNUMBER>PUR-Q2-02</VOUCHERNUMBER>
+            <PARTYLEDGERNAME>SecOps Vendor Pvt Ltd</PARTYLEDGERNAME>
+            <REFERENCE>PUR-Q2-02</REFERENCE>
+            <NARRATION>Q2 Security SIEM &amp; threat intel subscription</NARRATION>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>IT Security License Cost</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+              <AMOUNT>-88000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>SecOps Vendor Pvt Ltd</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>88000</AMOUNT>
+              <BILLALLOCATIONS.LIST>
+                <NAME>PUR-Q2-02</NAME>
+                <BILLTYPE>New Ref</BILLTYPE>
+                <AMOUNT>88000</AMOUNT>
+              </BILLALLOCATIONS.LIST>
+            </ALLLEDGERENTRIES.LIST>
+          </VOUCHER>
+
+          <VOUCHER VCHTYPE="Receipt" ACTION="Create">
+            <DATE>20260801</DATE>
+            <EFFECTIVEDATE>20260801</EFFECTIVEDATE>
+            <VOUCHERTYPENAME>Receipt</VOUCHERTYPENAME>
+            <VOUCHERNUMBER>RCPT-003</VOUCHERNUMBER>
+            <PARTYLEDGERNAME>Acme Enterprises Pvt Ltd</PARTYLEDGERNAME>
+            <REFERENCE>UTR-Q2-ACME</REFERENCE>
+            <NARRATION>Payment received from Acme Enterprises against INV-Q2-01</NARRATION>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>HDFC Current Account</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+              <AMOUNT>-265000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>Acme Enterprises Pvt Ltd</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>265000</AMOUNT>
+              <BILLALLOCATIONS.LIST>
+                <NAME>INV-Q2-01</NAME>
+                <BILLTYPE>Agst Ref</BILLTYPE>
+                <AMOUNT>265000</AMOUNT>
+              </BILLALLOCATIONS.LIST>
+            </ALLLEDGERENTRIES.LIST>
+          </VOUCHER>
+
+          <VOUCHER VCHTYPE="Sales" ACTION="Create">
+            <DATE>20260901</DATE>
+            <EFFECTIVEDATE>20260901</EFFECTIVEDATE>
+            <VOUCHERTYPENAME>Sales</VOUCHERTYPENAME>
+            <VOUCHERNUMBER>INV-Q2-03</VOUCHERNUMBER>
+            <PARTYLEDGERNAME>Vertex Healthcare Ltd</PARTYLEDGERNAME>
+            <REFERENCE>INV-Q2-03</REFERENCE>
+            <NARRATION>Q2 SI &amp; FMS SLA support and infrastructure upgrade</NARRATION>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>Vertex Healthcare Ltd</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+              <AMOUNT>-350000</AMOUNT>
+              <BILLALLOCATIONS.LIST>
+                <NAME>INV-Q2-03</NAME>
+                <BILLTYPE>New Ref</BILLTYPE>
+                <AMOUNT>-350000</AMOUNT>
+              </BILLALLOCATIONS.LIST>
+            </ALLLEDGERENTRIES.LIST>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>SI &amp; FMS Service Billing</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>350000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+          </VOUCHER>
+
+          <VOUCHER VCHTYPE="Purchase" ACTION="Create">
+            <DATE>20260901</DATE>
+            <EFFECTIVEDATE>20260901</EFFECTIVEDATE>
+            <VOUCHERTYPENAME>Purchase</VOUCHERTYPENAME>
+            <VOUCHERNUMBER>PUR-Q2-03</VOUCHERNUMBER>
+            <PARTYLEDGERNAME>Hardware Partner LLP</PARTYLEDGERNAME>
+            <REFERENCE>PUR-Q2-03</REFERENCE>
+            <NARRATION>Q2 SI &amp; FMS onsite engineer and hardware cost</NARRATION>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>SI &amp; FMS Delivery Cost</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+              <AMOUNT>-205000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>Hardware Partner LLP</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>205000</AMOUNT>
+              <BILLALLOCATIONS.LIST>
+                <NAME>PUR-Q2-03</NAME>
+                <BILLTYPE>New Ref</BILLTYPE>
+                <AMOUNT>205000</AMOUNT>
+              </BILLALLOCATIONS.LIST>
+            </ALLLEDGERENTRIES.LIST>
+          </VOUCHER>
+
+          <VOUCHER VCHTYPE="Payment" ACTION="Create">
+            <DATE>20260901</DATE>
+            <EFFECTIVEDATE>20260901</EFFECTIVEDATE>
+            <VOUCHERTYPENAME>Payment</VOUCHERTYPENAME>
+            <VOUCHERNUMBER>PAY-006</VOUCHERNUMBER>
+            <NARRATION>Q2 Office Rent paid via NEFT</NARRATION>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>Office Rent</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+              <AMOUNT>-45000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>HDFC Current Account</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>45000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+          </VOUCHER>
+
+          <VOUCHER VCHTYPE="Payment" ACTION="Create">
+            <DATE>20260901</DATE>
+            <EFFECTIVEDATE>20260901</EFFECTIVEDATE>
+            <VOUCHERTYPENAME>Payment</VOUCHERTYPENAME>
+            <VOUCHERNUMBER>PAY-007</VOUCHERNUMBER>
+            <NARRATION>Q2 Staff Salaries paid via bank transfer</NARRATION>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>Salaries and Wages</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+              <AMOUNT>-175000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>HDFC Current Account</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>175000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+          </VOUCHER>
+
+          <VOUCHER VCHTYPE="Sales" ACTION="Create">
+            <DATE>20261001</DATE>
+            <EFFECTIVEDATE>20261001</EFFECTIVEDATE>
+            <VOUCHERTYPENAME>Sales</VOUCHERTYPENAME>
+            <VOUCHERNUMBER>INV-Q3-01</VOUCHERNUMBER>
+            <PARTYLEDGERNAME>Acme Enterprises Pvt Ltd</PARTYLEDGERNAME>
+            <REFERENCE>INV-Q3-01</REFERENCE>
+            <NARRATION>Q3 M365 Copilot &amp; E3 license renewal billing</NARRATION>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>Acme Enterprises Pvt Ltd</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+              <AMOUNT>-290000</AMOUNT>
+              <BILLALLOCATIONS.LIST>
+                <NAME>INV-Q3-01</NAME>
+                <BILLTYPE>New Ref</BILLTYPE>
+                <AMOUNT>-290000</AMOUNT>
+              </BILLALLOCATIONS.LIST>
+            </ALLLEDGERENTRIES.LIST>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>M365 Service Billing</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>290000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+          </VOUCHER>
+
+          <VOUCHER VCHTYPE="Purchase" ACTION="Create">
+            <DATE>20261001</DATE>
+            <EFFECTIVEDATE>20261001</EFFECTIVEDATE>
+            <VOUCHERTYPENAME>Purchase</VOUCHERTYPENAME>
+            <VOUCHERNUMBER>PUR-Q3-01</VOUCHERNUMBER>
+            <PARTYLEDGERNAME>Cloud Distributor India</PARTYLEDGERNAME>
+            <REFERENCE>PUR-Q3-01</REFERENCE>
+            <NARRATION>Q3 M365 distributor renewal cost</NARRATION>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>M365 License Cost</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+              <AMOUNT>-170000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>Cloud Distributor India</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>170000</AMOUNT>
+              <BILLALLOCATIONS.LIST>
+                <NAME>PUR-Q3-01</NAME>
+                <BILLTYPE>New Ref</BILLTYPE>
+                <AMOUNT>170000</AMOUNT>
+              </BILLALLOCATIONS.LIST>
+            </ALLLEDGERENTRIES.LIST>
+          </VOUCHER>
+
+          <VOUCHER VCHTYPE="Sales" ACTION="Create">
+            <DATE>20261101</DATE>
+            <EFFECTIVEDATE>20261101</EFFECTIVEDATE>
+            <VOUCHERTYPENAME>Sales</VOUCHERTYPENAME>
+            <VOUCHERNUMBER>INV-Q3-02</VOUCHERNUMBER>
+            <PARTYLEDGERNAME>BlueWave Tech LLP</PARTYLEDGERNAME>
+            <REFERENCE>INV-Q3-02</REFERENCE>
+            <NARRATION>Q3 IT Security compliance audit &amp; MDR retainer</NARRATION>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>BlueWave Tech LLP</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+              <AMOUNT>-250000</AMOUNT>
+              <BILLALLOCATIONS.LIST>
+                <NAME>INV-Q3-02</NAME>
+                <BILLTYPE>New Ref</BILLTYPE>
+                <AMOUNT>-250000</AMOUNT>
+              </BILLALLOCATIONS.LIST>
+            </ALLLEDGERENTRIES.LIST>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>IT Security Service Billing</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>250000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+          </VOUCHER>
+
+          <VOUCHER VCHTYPE="Purchase" ACTION="Create">
+            <DATE>20261101</DATE>
+            <EFFECTIVEDATE>20261101</EFFECTIVEDATE>
+            <VOUCHERTYPENAME>Purchase</VOUCHERTYPENAME>
+            <VOUCHERNUMBER>PUR-Q3-02</VOUCHERNUMBER>
+            <PARTYLEDGERNAME>SecOps Vendor Pvt Ltd</PARTYLEDGERNAME>
+            <REFERENCE>PUR-Q3-02</REFERENCE>
+            <NARRATION>Q3 Security MDR partner seats</NARRATION>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>IT Security License Cost</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+              <AMOUNT>-95000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>SecOps Vendor Pvt Ltd</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>95000</AMOUNT>
+              <BILLALLOCATIONS.LIST>
+                <NAME>PUR-Q3-02</NAME>
+                <BILLTYPE>New Ref</BILLTYPE>
+                <AMOUNT>95000</AMOUNT>
+              </BILLALLOCATIONS.LIST>
+            </ALLLEDGERENTRIES.LIST>
+          </VOUCHER>
+
+          <VOUCHER VCHTYPE="Payment" ACTION="Create">
+            <DATE>20261101</DATE>
+            <EFFECTIVEDATE>20261101</EFFECTIVEDATE>
+            <VOUCHERTYPENAME>Payment</VOUCHERTYPENAME>
+            <VOUCHERNUMBER>PAY-008</VOUCHERNUMBER>
+            <NARRATION>Q3 Office Rent paid via NEFT</NARRATION>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>Office Rent</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+              <AMOUNT>-45000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>HDFC Current Account</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>45000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+          </VOUCHER>
+
+          <VOUCHER VCHTYPE="Sales" ACTION="Create">
+            <DATE>20261201</DATE>
+            <EFFECTIVEDATE>20261201</EFFECTIVEDATE>
+            <VOUCHERTYPENAME>Sales</VOUCHERTYPENAME>
+            <VOUCHERNUMBER>INV-Q3-03</VOUCHERNUMBER>
+            <PARTYLEDGERNAME>Vertex Healthcare Ltd</PARTYLEDGERNAME>
+            <REFERENCE>INV-Q3-03</REFERENCE>
+            <NARRATION>Q3 SI &amp; FMS datacenter migration &amp; FMS billing</NARRATION>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>Vertex Healthcare Ltd</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+              <AMOUNT>-380000</AMOUNT>
+              <BILLALLOCATIONS.LIST>
+                <NAME>INV-Q3-03</NAME>
+                <BILLTYPE>New Ref</BILLTYPE>
+                <AMOUNT>-380000</AMOUNT>
+              </BILLALLOCATIONS.LIST>
+            </ALLLEDGERENTRIES.LIST>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>SI &amp; FMS Service Billing</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>380000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+          </VOUCHER>
+
+          <VOUCHER VCHTYPE="Purchase" ACTION="Create">
+            <DATE>20261201</DATE>
+            <EFFECTIVEDATE>20261201</EFFECTIVEDATE>
+            <VOUCHERTYPENAME>Purchase</VOUCHERTYPENAME>
+            <VOUCHERNUMBER>PUR-Q3-03</VOUCHERNUMBER>
+            <PARTYLEDGERNAME>Hardware Partner LLP</PARTYLEDGERNAME>
+            <REFERENCE>PUR-Q3-03</REFERENCE>
+            <NARRATION>Q3 SI &amp; FMS migration engineering &amp; spares</NARRATION>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>SI &amp; FMS Delivery Cost</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+              <AMOUNT>-215000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>Hardware Partner LLP</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>215000</AMOUNT>
+              <BILLALLOCATIONS.LIST>
+                <NAME>PUR-Q3-03</NAME>
+                <BILLTYPE>New Ref</BILLTYPE>
+                <AMOUNT>215000</AMOUNT>
+              </BILLALLOCATIONS.LIST>
+            </ALLLEDGERENTRIES.LIST>
+          </VOUCHER>
+
+          <VOUCHER VCHTYPE="Payment" ACTION="Create">
+            <DATE>20261201</DATE>
+            <EFFECTIVEDATE>20261201</EFFECTIVEDATE>
+            <VOUCHERTYPENAME>Payment</VOUCHERTYPENAME>
+            <VOUCHERNUMBER>PAY-009</VOUCHERNUMBER>
+            <NARRATION>Q3 Staff Salaries paid via bank transfer</NARRATION>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>Salaries and Wages</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+              <AMOUNT>-185000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>HDFC Current Account</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>185000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+          </VOUCHER>
+
+          <VOUCHER VCHTYPE="Payment" ACTION="Create">
+            <DATE>20261201</DATE>
+            <EFFECTIVEDATE>20261201</EFFECTIVEDATE>
+            <VOUCHERTYPENAME>Payment</VOUCHERTYPENAME>
+            <VOUCHERNUMBER>PAY-010</VOUCHERNUMBER>
+            <NARRATION>Hosting and monitoring infrastructure charges</NARRATION>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>Cloud Infrastructure</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+              <AMOUNT>-22000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>HDFC Current Account</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>22000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+          </VOUCHER>
+
+          <VOUCHER VCHTYPE="Payment" ACTION="Create">
+            <DATE>20261201</DATE>
+            <EFFECTIVEDATE>20261201</EFFECTIVEDATE>
+            <VOUCHERTYPENAME>Payment</VOUCHERTYPENAME>
+            <VOUCHERNUMBER>PAY-011</VOUCHERNUMBER>
+            <NARRATION>Office fiber internet and VoIP charges</NARRATION>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>Internet and Telecom</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+              <AMOUNT>-5000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>Cash</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>5000</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+          </VOUCHER>
+
+          <VOUCHER VCHTYPE="Payment" ACTION="Create">
+            <DATE>20261201</DATE>
+            <EFFECTIVEDATE>20261201</EFFECTIVEDATE>
+            <VOUCHERTYPENAME>Payment</VOUCHERTYPENAME>
+            <VOUCHERNUMBER>PAY-012</VOUCHERNUMBER>
+            <NARRATION>Field engineer local travel and conveyance</NARRATION>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>Travel and Conveyance</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+              <AMOUNT>-8500</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>Cash</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>8500</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+          </VOUCHER>
+
+          <VOUCHER VCHTYPE="Payment" ACTION="Create">
+            <DATE>20261201</DATE>
+            <EFFECTIVEDATE>20261201</EFFECTIVEDATE>
+            <VOUCHERTYPENAME>Payment</VOUCHERTYPENAME>
+            <VOUCHERNUMBER>PAY-013</VOUCHERNUMBER>
+            <NARRATION>HDFC bank NEFT and account maintenance charges</NARRATION>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>Bank Charges</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+              <AMOUNT>-1200</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>HDFC Current Account</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>1200</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+          </VOUCHER>
+        </TALLYMESSAGE>
+      </REQUESTDATA>
+    </IMPORTDATA>
+  </BODY>
+</ENVELOPE>

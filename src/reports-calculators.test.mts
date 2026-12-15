@@ -254,6 +254,11 @@ test('all 8 management Excel reports generate valid reconciled workbooks', async
   assert.equal(pl.summary.indirectExpenses, 212000);
   assert.equal(pl.summary.netProfit, 518000);
   assert.equal(pl.summary.reconciliationVariance, 0);
+  assert.deepEqual(pl.sheets, ['Profit & Loss (Tally)', 'P&L Statement', 'Quarterly Comparison', 'Ledger Schedule', 'Reconciliation']);
+  const tAcc = readXlsx(pl.buffer, 'Profit & Loss (Tally)');
+  assert.ok(tAcc.rows.some(r => r.cells.includes('Gross Profit c/o') && r.cells.includes(710000)));
+  assert.ok(tAcc.rows.some(r => r.cells.includes('Gross Profit b/f') && r.cells.includes(710000)));
+  assert.ok(tAcc.rows.some(r => String(r.cells[0] ?? '').startsWith('Nett Profit') && r.cells.includes(518000)));
   assert.ok(readXlsx(pl.buffer, 'P&L Statement').rows.length > 10);
 
   // 4. Investment Report
@@ -297,4 +302,51 @@ test('all 8 management Excel reports generate valid reconciled workbooks', async
     Q4: 121000,
   });
   assert.ok(readXlsx(exp.buffer, 'Quarterly Expense Sheet').rows.length > 5);
+});
+
+test('educationalMode suffix subtraction prevents Q1/Q2 double-counting when Tally ignores 30th dates', async () => {
+  const basePull = createSyntheticPull();
+  const sumQuarterSlice = async (fromDate: string, toDate: string) => {
+    const qRanges = [
+      ['2025-04-01', '2025-06-30'],
+      ['2025-07-01', '2025-09-30'],
+      ['2025-10-01', '2025-12-31'],
+      ['2026-01-01', '2026-03-31'],
+    ];
+    // Simulate Tally Educational mode: a toDate on day 30 falls back to 2026-03-31.
+    const effectiveTo = toDate.endsWith('-30') ? '2026-03-31' : toDate;
+    const totals = new Map<string, { ledger_name: string; group_name: string; is_revenue: boolean; opening_balance: number; closing_balance: number }>();
+    for (const [qf, qt] of qRanges) {
+      if (qf! < fromDate || qt! > effectiveTo) continue;
+      const resp = await basePull('ledger-period-summary', new Map([['fromDate', qf], ['toDate', qt]]));
+      for (const r of (resp.data ?? []) as any[]) {
+        const cur = totals.get(r.ledger_name) ?? { ...r, closing_balance: 0 };
+        cur.closing_balance += Number(r.closing_balance ?? 0);
+        totals.set(r.ledger_name, cur);
+      }
+    }
+    return { data: [...totals.values()] };
+  };
+
+  const eduPull: TallyPullFn = async (reportName, params) => {
+    if (reportName === 'ledger-period-summary') {
+      return sumQuarterSlice(String(params.get('fromDate')), String(params.get('toDate')));
+    }
+    return basePull(reportName, params);
+  };
+
+  const plEdu = await generateNamedExcelReport(eduPull, {
+    company: 'Matrix3D Sandbox',
+    financialYear: '2025-26',
+    reportType: 'profit_and_loss',
+    educationalMode: true,
+  });
+
+  const qSheet = readXlsx(plEdu.buffer, 'Quarterly Comparison');
+  // Row index 4 (Row 5): Revenue from Operations -> Period Total (Col F = idx 5) must equal full FY revenue 1,380,000!
+  assert.equal(qSheet.rows[4]!.cells[5], 1380000);
+  // Quarterly Net Profit (Row 10 / idx 9) Period Total must equal 518,000!
+  assert.equal(qSheet.rows[9]!.cells[5], 518000);
+  const rec = readXlsx(plEdu.buffer, 'Reconciliation');
+  assert.ok(rec.rows.some(r => r.cells[0] === 'Quarterly Revenue Sum vs Full Period' && r.cells[1] === 0 && r.cells[2] === 'OK'));
 });

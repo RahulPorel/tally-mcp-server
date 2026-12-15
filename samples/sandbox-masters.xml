@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ENVELOPE>
+  <HEADER>
+    <TALLYREQUEST>Import Data</TALLYREQUEST>
+  </HEADER>
+  <BODY>
+    <IMPORTDATA>
+      <REQUESTDESC>
+        <REPORTNAME>All Masters</REPORTNAME>
+      </REQUESTDESC>
+      <REQUESTDATA>
+        <TALLYMESSAGE xmlns:UDF="TallyUDF">
+          <LEDGER NAME="HDFC Current Account" ACTION="Create">
+            <NAME>HDFC Current Account</NAME>
+            <PARENT>Bank Accounts</PARENT>
+          </LEDGER>
+          <LEDGER NAME="Share Capital" ACTION="Create">
+            <NAME>Share Capital</NAME>
+            <PARENT>Capital Account</PARENT>
+          </LEDGER>
+          <LEDGER NAME="HDFC Fixed Deposit" ACTION="Create">
+            <NAME>HDFC Fixed Deposit</NAME>
+            <PARENT>Investments</PARENT>
+          </LEDGER>
+          <LEDGER NAME="Liquid Mutual Fund" ACTION="Create">
+            <NAME>Liquid Mutual Fund</NAME>
+            <PARENT>Investments</PARENT>
+          </LEDGER>
+
+          <LEDGER NAME="Acme Enterprises Pvt Ltd" ACTION="Create">
+            <NAME>Acme Enterprises Pvt Ltd</NAME>
+            <PARENT>Sundry Debtors</PARENT>
+            <ISBILLWISEON>Yes</ISBILLWISEON>
+          </LEDGER>
+          <LEDGER NAME="BlueWave Tech LLP" ACTION="Create">
+            <NAME>BlueWave Tech LLP</NAME>
+            <PARENT>Sundry Debtors</PARENT>
+            <ISBILLWISEON>Yes</ISBILLWISEON>
+          </LEDGER>
+          <LEDGER NAME="Vertex Healthcare Ltd" ACTION="Create">
+            <NAME>Vertex Healthcare Ltd</NAME>
+            <PARENT>Sundry Debtors</PARENT>
+            <ISBILLWISEON>Yes</ISBILLWISEON>
+          </LEDGER>
+
+          <LEDGER NAME="Cloud Distributor India" ACTION="Create">
+            <NAME>Cloud Distributor India</NAME>
+            <PARENT>Sundry Creditors</PARENT>
+            <ISBILLWISEON>Yes</ISBILLWISEON>
+          </LEDGER>
+          <LEDGER NAME="SecOps Vendor Pvt Ltd" ACTION="Create">
+            <NAME>SecOps Vendor Pvt Ltd</NAME>
+            <PARENT>Sundry Creditors</PARENT>
+            <ISBILLWISEON>Yes</ISBILLWISEON>
+          </LEDGER>
+          <LEDGER NAME="Hardware Partner LLP" ACTION="Create">
+            <NAME>Hardware Partner LLP</NAME>
+            <PARENT>Sundry Creditors</PARENT>
+            <ISBILLWISEON>Yes</ISBILLWISEON>
+          </LEDGER>
+
+          <LEDGER NAME="M365 Service Billing" ACTION="Create">
+            <NAME>M365 Service Billing</NAME>
+            <PARENT>Direct Incomes</PARENT>
+          </LEDGER>
+          <LEDGER NAME="IT Security Service Billing" ACTION="Create">
+            <NAME>IT Security Service Billing</NAME>
+            <PARENT>Direct Incomes</PARENT>
+          </LEDGER>
+          <LEDGER NAME="SI &amp; FMS Service Billing" ACTION="Create">
+            <NAME>SI &amp; FMS Service Billing</NAME>
+            <PARENT>Direct Incomes</PARENT>
+          </LEDGER>
+
+          <LEDGER NAME="M365 License Cost" ACTION="Create">
+            <NAME>M365 License Cost</NAME>
+            <PARENT>Direct Expenses</PARENT>
+          </LEDGER>
+          <LEDGER NAME="IT Security License Cost" ACTION="Create">
+            <NAME>IT Security License Cost</NAME>
+            <PARENT>Direct Expenses</PARENT>
+          </LEDGER>
+          <LEDGER NAME="SI &amp; FMS Delivery Cost" ACTION="Create">
+            <NAME>SI &amp; FMS Delivery Cost</NAME>
+            <PARENT>Direct Expenses</PARENT>
+          </LEDGER>
+
+          <LEDGER NAME="Office Rent" ACTION="Create">
+            <NAME>Office Rent</NAME>
+            <PARENT>Indirect Expenses</PARENT>
+          </LEDGER>
+          <LEDGER NAME="Salaries and Wages" ACTION="Create">
+            <NAME>Salaries and Wages</NAME>
+            <PARENT>Indirect Expenses</PARENT>
+          </LEDGER>
+          <LEDGER NAME="Cloud Infrastructure" ACTION="Create">
+            <NAME>Cloud Infrastructure</NAME>
+            <PARENT>Indirect Expenses</PARENT>
+          </LEDGER>
+          <LEDGER NAME="Internet and Telecom" ACTION="Create">
+            <NAME>Internet and Telecom</NAME>
+            <PARENT>Indirect Expenses</PARENT>
+          </LEDGER>
+          <LEDGER NAME="Travel and Conveyance" ACTION="Create">
+            <NAME>Travel and Conveyance</NAME>
+            <PARENT>Indirect Expenses</PARENT>
+          </LEDGER>
+          <LEDGER NAME="Bank Charges" ACTION="Create">
+            <NAME>Bank Charges</NAME>
+            <PARENT>Indirect Expenses</PARENT>
+          </LEDGER>
+        </TALLYMESSAGE>
+      </REQUESTDATA>
+    </IMPORTDATA>
+  </BODY>
+</ENVELOPE>

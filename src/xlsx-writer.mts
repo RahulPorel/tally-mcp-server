@@ -14,9 +14,11 @@ export type CellStyle =
   | 'header'
   | 'text'
   | 'textBold'
+  | 'textIndent'
   | 'textMuted'
   | 'textZebra'
   | 'currency'
+  | 'currencyBold'
   | 'currencyZebra'
   | 'currencyNegRed'
   | 'currencySubtotal'
@@ -30,7 +32,14 @@ export type CellStyle =
   | 'percentTotal'
   | 'date'
   | 'statusOk'
-  | 'statusWarn';
+  | 'statusWarn'
+  | 'dividerHeader'
+  | 'dividerSection'
+  | 'dividerText'
+  | 'dividerCurrency'
+  | 'dividerCurrencyBold'
+  | 'dividerCurrencySubtotal'
+  | 'dividerCurrencyTotal';
 
 export type CellInput =
   | string
@@ -114,6 +123,15 @@ const STYLE_INDEX: Record<CellStyle, number> = {
   date: 21,
   statusOk: 22,
   statusWarn: 23,
+  textIndent: 24,
+  currencyBold: 25,
+  dividerHeader: 26,
+  dividerSection: 27,
+  dividerText: 28,
+  dividerCurrency: 29,
+  dividerCurrencyBold: 30,
+  dividerCurrencySubtotal: 31,
+  dividerCurrencyTotal: 32,
 };
 
 const CRC_TABLE = (() => {
@@ -309,16 +327,19 @@ function buildStylesXml(): string {
     <fill><patternFill patternType="solid"><fgColor rgb="FFE2EFDA"/></patternFill></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FFFFF2CC"/></patternFill></fill>
   </fills>
-  <borders count="4">
+  <borders count="7">
     <border><left/><right/><top/><bottom/><diagonal/></border>
     <border><left/><right/><top/><bottom style="thin"><color rgb="FFCBD5E1"/></bottom><diagonal/></border>
     <border><left/><right/><top style="thin"><color rgb="FF64748B"/></top><bottom style="thin"><color rgb="FF64748B"/></bottom><diagonal/></border>
     <border><left/><right/><top style="thin"><color rgb="FF1F4E79"/></top><bottom style="double"><color rgb="FF1F4E79"/></bottom><diagonal/></border>
+    <border><left/><right style="medium"><color rgb="FF64748B"/></right><top/><bottom style="thin"><color rgb="FFCBD5E1"/></bottom><diagonal/></border>
+    <border><left/><right style="medium"><color rgb="FF64748B"/></right><top style="thin"><color rgb="FF64748B"/></top><bottom style="thin"><color rgb="FF64748B"/></bottom><diagonal/></border>
+    <border><left/><right style="medium"><color rgb="FF64748B"/></right><top style="thin"><color rgb="FF1F4E79"/></top><bottom style="double"><color rgb="FF1F4E79"/></bottom><diagonal/></border>
   </borders>
   <cellStyleXfs count="1">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
   </cellStyleXfs>
-  <cellXfs count="24">
+  <cellXfs count="33">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
     <xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center" horizontal="left"/></xf>
     <xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" horizontal="left"/></xf>
@@ -343,6 +364,15 @@ function buildStylesXml(): string {
     <xf numFmtId="167" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" horizontal="center"/></xf>
     <xf numFmtId="0" fontId="7" fillId="8" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" horizontal="center"/></xf>
     <xf numFmtId="0" fontId="5" fillId="9" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" horizontal="center"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center" horizontal="left" indent="1"/></xf>
+    <xf numFmtId="164" fontId="5" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" horizontal="right"/></xf>
+    <xf numFmtId="0" fontId="4" fillId="5" borderId="4" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" horizontal="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="3" fillId="4" borderId="4" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" horizontal="left"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="4" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center" horizontal="left"/></xf>
+    <xf numFmtId="164" fontId="0" fillId="0" borderId="4" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" horizontal="right"/></xf>
+    <xf numFmtId="164" fontId="5" fillId="0" borderId="4" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" horizontal="right"/></xf>
+    <xf numFmtId="164" fontId="5" fillId="7" borderId="5" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" horizontal="right"/></xf>
+    <xf numFmtId="164" fontId="5" fillId="4" borderId="6" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" horizontal="right"/></xf>
   </cellXfs>
 </styleSheet>`;
 }

@@ -110,7 +110,22 @@ test('HTTP /reports/:reportId requires password cookie or Bearer auth in session
     });
     assert.equal(badPost.status, 401);
 
-    // Valid password sets HttpOnly cookie and downloads valid .xlsx.
+    // Valid password sets HttpOnly cookie and downloads valid .xlsx, even if browser sends
+    // Origin: null or a mismatched Origin on an HTML <form> POST (no 500 CORS crash, and no ACAO header).
+    for (const originHeader of ['null', 'https://untrusted.example']) {
+      const originPost = await fetch(`${h.base}/reports/auth`, {
+        method: 'POST',
+        redirect: 'manual',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Origin: originHeader,
+        },
+        body: new URLSearchParams({ next: `/reports/${rec.id}`, password: PASSWORD }),
+      });
+      assert.equal(originPost.status, 303);
+      assert.equal(originPost.headers.get('access-control-allow-origin'), null);
+    }
+
     const okPost = await fetch(`${h.base}/reports/auth`, {
       method: 'POST',
       redirect: 'manual',
@@ -150,12 +165,24 @@ test('HTTP /reports/:reportId enforces HMAC token in signed-token mode', async (
     const missing = await fetch(`${h.base}/reports/${rec.id}`);
     assert.equal(missing.status, 401);
 
+    const browserExpired = await fetch(`${h.base}/reports/${rec.id}?token=tampered.token`, {
+      headers: { Accept: 'text/html,application/xhtml+xml' },
+    });
+    assert.equal(browserExpired.status, 401);
+    assert.match(browserExpired.headers.get('content-type') ?? '', /^text\/html/);
+    assert.equal(browserExpired.headers.get('x-robots-tag'), 'noindex, nofollow');
+    assert.equal(browserExpired.headers.get('referrer-policy'), 'no-referrer');
+    assert.match(await browserExpired.text(), /Download Link Expired or Unauthorized/);
+
     const bad = await fetch(`${h.base}/reports/${rec.id}?token=tampered.token`);
     assert.equal(bad.status, 401);
 
     const tok = h.reportStore.createSignedToken(rec.id, rec.expiresAt);
     const ok = await fetch(`${h.base}/reports/${rec.id}?token=${encodeURIComponent(tok)}`);
     assert.equal(ok.status, 200);
+    assert.equal(ok.headers.get('x-robots-tag'), 'noindex, nofollow');
+    assert.equal(ok.headers.get('referrer-policy'), 'no-referrer');
+    assert.equal(ok.headers.get('cache-control'), 'no-store, private');
     const parsed = readXlsx(Buffer.from(await ok.arrayBuffer()), 'Data');
     assert.equal(parsed.rows[1]!.cells[0], 42);
   } finally {

@@ -5553,7 +5553,7 @@ export async function registerMcpServer(options?: RegisterMcpServerOptions): Pro
     'trial-balance',
     {
       title: 'Trial Balance',
-      description: `fetches trial balance with fields ledger_name, group_name, opening_balance, net_debit, net_credit, closing_balance. kindly fetch data from chart-of-accounts tool to pull group hierarchy before calling this tool. returns output cached in DuckDB in-memory table (specified in tableID property). Use query-database tool to run SQL queries against that table for further analysis`,
+      description: `fetches trial balance with fields ledger_name, group_name, opening_balance, net_debit, net_credit, closing_balance. kindly fetch data from chart-of-accounts tool to pull group hierarchy before calling this tool. returns output cached in DuckDB in-memory table (specified in tableID property). Use export-table-to-excel to download a formatted Tally Trial Balance workbook (with Debit/Credit split and Group Summary), or query-database for read-only analysis`,
       inputSchema: {
         targetCompany: z.string().optional().describe('optional company name. leave it blank or skip this to choose for default company. validate it using list-master tool with collection as company if specified'),
         fromDate: z.string().describe('date in YYYY-MM-DD format'),
@@ -5586,7 +5586,7 @@ export async function registerMcpServer(options?: RegisterMcpServerOptions): Pro
     'profit-loss',
     {
       title: 'Profit and Loss',
-      description: `fetches profit and loss statement with fields like ledger_name, group_name, amount, parent_group. amount negative is debit or expense and positive is credit or income. group_name is the immediate parent group of the ledger. parent_group is the grandparent / top-level primary group under which the group_name falls (e.g. Indirect Expenses, Direct Expenses, Sales Accounts, Purchase Accounts etc.). Use parent_group to aggregate sub-groups under their primary category. Always use financial year end date (31-Mar) as toDate for full year reports, not today's date. kindly fetch data from chart-of-accounts tool to pull group hierarchy before calling this tool. returns output cached in DuckDB in-memory table (specified in tableID property). Use query-database tool to run SQL queries against that table for further analysis`,
+      description: `fetches profit and loss statement with fields like ledger_name, group_name, amount, parent_group. amount negative is debit or expense and positive is credit or income. group_name is the immediate parent group of the ledger. parent_group is the grandparent / top-level primary group under which the group_name falls (e.g. Indirect Expenses, Direct Expenses, Sales Accounts, Purchase Accounts etc.). Always use financial year end date (31-Mar) as toDate for full year reports, not today's date. For a complete Tally T-account & Schedule III Excel Profit & Loss report, prefer generate-excel-report (reportType: "profit_and_loss"). Otherwise returns output cached in DuckDB tableID for query-database`,
       inputSchema: {
         targetCompany: z.string().optional().describe('optional company name. leave it blank or skip this to choose for default company. validate it using list-master tool with collection as company if specified'),
         fromDate: z.string().describe('date in YYYY-MM-DD format'),
