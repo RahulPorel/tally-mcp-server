@@ -4,7 +4,8 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { executeSQLStructured, validateSQL } from '../database.mjs';
+import { currentMcpContext, type CompanyAuthorizer, type McpProfile, type VerifiedPrincipal } from '../auth/context.mjs';
+import { checkTableAccess, executeSQLStructured, validateSQL } from '../database.mjs';
 import { toolJson } from '../tool-json.mjs';
 import { generateNamedExcelReport, listReportCatalog } from './calculators.mjs';
 import { loadReportMappings } from './mapping.mjs';
@@ -33,6 +34,22 @@ export interface ExcelToolContext {
   reportStore?: ReportStore;
   mcpDomain?: string;
   downloadAuthMode?: ReportDownloadAuthMode;
+  profile?: McpProfile;
+  principal?: VerifiedPrincipal;
+  policy?: CompanyAuthorizer;
+}
+
+function effectiveAuthContext(ctx: ExcelToolContext): {
+  profile: McpProfile;
+  principal?: VerifiedPrincipal;
+  policy?: CompanyAuthorizer;
+} {
+  const live = currentMcpContext();
+  return {
+    profile: live?.profile ?? ctx.profile ?? 'full',
+    principal: live?.principal ?? ctx.principal,
+    policy: live?.policy ?? ctx.policy,
+  };
 }
 
 function storeOrSaveWorkbook(
@@ -47,11 +64,14 @@ function storeOrSaveWorkbook(
   downloadAuthMode?: ReportDownloadAuthMode;
 } {
   if (ctx.reportStore && ctx.mcpDomain) {
+    const authCtx = effectiveAuthContext(ctx);
     const stored = ctx.reportStore.put({
       fileName: wb.fileName,
       reportType: wb.reportType,
       title: wb.title,
       company: wb.company,
+      ownerOid: authCtx.principal?.objectId,
+      tenantId: authCtx.principal?.tenantId,
       buffer: wb.buffer,
     });
     const base = ctx.mcpDomain.replace(/\/+$/, '');
@@ -82,18 +102,32 @@ function storeOrSaveWorkbook(
 }
 
 async function resolveTargetCompany(explicit: string | undefined, ctx: ExcelToolContext): Promise<{ ok: true; company: string } | { ok: false; error: any }> {
+  const authCtx = effectiveAuthContext(ctx);
   const trimmed = explicit?.trim();
-  if (trimmed) return { ok: true, company: trimmed };
-  const active = ctx.getActiveCompany()?.trim();
-  if (active) return { ok: true, company: active };
+  if (trimmed) {
+    if (authCtx.policy && !authCtx.policy.isCompanyAllowed(authCtx.principal, trimmed)) {
+      return {
+        ok: false,
+        error: ctx.errorResult('COMPANY_NOT_FOUND', {
+          message: 'Access denied for the requested company.',
+          retryable: false,
+        }),
+      };
+    }
+    return { ok: true, company: trimmed };
+  }
+  if (authCtx.profile === 'full' && !authCtx.policy) {
+    const active = ctx.getActiveCompany()?.trim();
+    if (active) return { ok: true, company: active };
+  }
   const loaded = await ctx.listLoadedCompanies();
   if (loaded.length === 1) return { ok: true, company: loaded[0]! };
   if (loaded.length === 0) {
     return {
       ok: false,
       error: ctx.errorResult('PRECONDITION_FAILED', {
-        message: 'No company is currently loaded in Tally.',
-        remedy: 'Open or load the approved company in Tally Prime (or pass targetCompany) and retry.',
+        message: 'No authorized company is currently loaded in Tally.',
+        remedy: 'Load an approved company in Tally Prime (or verify access policy) and retry.',
         retryable: false,
       }),
     };
@@ -226,7 +260,9 @@ export function registerExcelReportTools(mcpServer: McpServer, ctx: ExcelToolCon
               note: delivery.downloadUrl
                 ? (delivery.downloadAuthMode === 'session-or-password'
                     ? 'Share downloadUrl with the user. Clicking it in a browser will prompt for the server password if not already signed in.'
-                    : 'Share downloadUrl with the user; it expires automatically.')
+                    : delivery.downloadAuthMode === 'entra-bearer'
+                      ? 'Share downloadUrl only with the authenticated report owner (requires matching Entra Bearer token).'
+                      : 'Share downloadUrl with the user; it expires automatically.')
                 : 'Workbook saved locally.',
             }, null, 2),
           }],
@@ -261,10 +297,44 @@ export function registerExcelReportTools(mcpServer: McpServer, ctx: ExcelToolCon
     async (args) => {
       const start = Date.now();
       try {
+        const authCtx = effectiveAuthContext(ctx);
         if (!args.tableID && !args.sql) {
           ctx.auditLog('export-table-to-excel', {}, 'denied', Date.now() - start);
           return ctx.errorResult('PRECONDITION_FAILED', {
             message: 'Provide tableID or a SELECT sql query.',
+            retryable: false,
+          });
+        }
+
+        if ((authCtx.profile === 'review-readonly' || authCtx.policy) && args.sql) {
+          ctx.auditLog('export-table-to-excel', { tableID: args.tableID }, 'denied', Date.now() - start);
+          return ctx.errorResult('PRECONDITION_FAILED', {
+            message: 'Custom SQL queries are disabled in review-readonly/policy mode; provide tableID directly.',
+            retryable: false,
+          });
+        }
+
+        if (args.tableID && (authCtx.principal || authCtx.policy || authCtx.profile === 'review-readonly')) {
+          const tableDenied = checkTableAccess(args.tableID, {
+            ownerOid: authCtx.principal?.objectId,
+            tenantId: authCtx.principal?.tenantId,
+            policy: authCtx.policy,
+            principal: authCtx.principal,
+            requireOwner: Boolean(authCtx.principal),
+          });
+          if (tableDenied) {
+            ctx.auditLog('export-table-to-excel', { tableID: args.tableID }, 'denied', Date.now() - start);
+            return ctx.errorResult('PRECONDITION_FAILED', {
+              message: tableDenied,
+              retryable: false,
+            });
+          }
+        }
+
+        if (args.targetCompany?.trim() && authCtx.policy && !authCtx.policy.isCompanyAllowed(authCtx.principal, args.targetCompany.trim())) {
+          ctx.auditLog('export-table-to-excel', { targetCompany: args.targetCompany }, 'denied', Date.now() - start);
+          return ctx.errorResult('COMPANY_NOT_FOUND', {
+            message: 'Access denied for the requested company.',
             retryable: false,
           });
         }
@@ -280,7 +350,9 @@ export function registerExcelReportTools(mcpServer: McpServer, ctx: ExcelToolCon
         }
 
         const structured = await executeSQLStructured(query);
-        const company = args.targetCompany?.trim() || ctx.getActiveCompany() || 'Tally Company';
+        const company = args.targetCompany?.trim()
+          || (authCtx.profile === 'full' && !authCtx.policy ? ctx.getActiveCompany() : undefined)
+          || 'Tally Company';
         const title = args.title?.trim() || (args.tableID ? `Tally Export (${args.tableID})` : 'Tally Report Export');
         const wb = buildExcelFromStructuredTable({
           title,

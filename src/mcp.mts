@@ -24,6 +24,15 @@ import { describeExistingNumber, findManualNumberClash, inBatchNumberClashes, in
 import { normalizePartyFields, validatePartyFields, planPartyUpdate, changesFromPlan, buildPartyAlterXml, verifyPartyFields, type PartyRow } from './party.mjs';
 import { waitForInflightWrites } from './write-inflight.mjs';
 import { stateRoot } from './state-dir.mjs';
+import {
+  currentMcpContext,
+  parseMcpProfile,
+  runWithMcpContext,
+  type CompanyAuthorizer,
+  type McpProfile,
+  type VerifiedPrincipal,
+} from './auth/context.mjs';
+import { isToolAllowedInProfile } from './auth/policy.mjs';
 
 // Load .env from the install directory by ABSOLUTE path (next to dist/), never relative to the
 // process working directory. Under NSSM the service cwd happens to equal the install directory, so
@@ -60,13 +69,38 @@ dotenv.config({ path: path.join(STATE_ROOT, '.env'), override: true, quiet: true
 // 'handoff' is a distinct outcome from 'error': the server did everything it could and is
 // transferring control of the Tally GUI to the caller. Auditing those as errors would make the
 // trail read as though open-company fails routinely on password-protected companies.
+const REDACTED_AUDIT_ALLOWED_KEYS = new Set([
+  'reporttype',
+  'fromdate',
+  'todate',
+  'financialyear',
+  'targetcompany',
+  'company',
+  'collection',
+  'rowcount',
+  'count',
+  'tableid',
+]);
+
 function auditLog(toolName: string, args: Record<string, any>, status: 'success' | 'error' | 'denied' | 'dryrun' | 'handoff', durationMs?: number): void {
-  const entry = {
+  const reqCtx = currentMcpContext();
+  const redact = reqCtx?.redactAudit || process.env.AUDIT_REDACT_PAYLOADS === 'true';
+  const filteredArgs = redact
+    ? Object.fromEntries(
+        Object.entries(args ?? {}).filter(([k, v]) =>
+          REDACTED_AUDIT_ALLOWED_KEYS.has(k.toLowerCase()) && (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean')
+        )
+      )
+    : Object.fromEntries(
+        Object.entries(args ?? {}).filter(([k]) => !['password', 'secret', 'token', 'username', 'user', 'apikey', 'api_key'].includes(k.toLowerCase()))
+      );
+  const entry: Record<string, unknown> = {
     timestamp: new Date().toISOString(),
+    ...(reqCtx?.correlationId ? { correlationId: reqCtx.correlationId } : {}),
+    ...(reqCtx?.principal?.objectId ? { principalOid: reqCtx.principal.objectId } : {}),
+    ...(reqCtx?.principal?.tenantId ? { tenantId: reqCtx.principal.tenantId } : {}),
     tool: toolName,
-    args: Object.fromEntries(
-      Object.entries(args).filter(([k]) => !['password', 'secret', 'token', 'username', 'user', 'apikey', 'api_key'].includes(k.toLowerCase()))
-    ),
+    args: filteredArgs,
     status,
     durationMs
   };
@@ -2420,16 +2454,15 @@ async function waitForTallyReady(timeoutMs: number, logs: string[]): Promise<boo
   return false;
 }
 
-// Wraps handlePull — injects activeCompany as targetCompany fallback when the caller did not specify one.
+// Wraps handlePull — enforces per-request company policy and avoids activeCompany leakage in review-readonly mode.
 async function pull(reportName: string, inputParams: Map<string, any>) {
-  // Default to activeCompany if caller didn't specify one. activeCompany was
-  // resolved by set-active-company (which does fuzzy + user-confirmation), so
-  // it's always an exact Tally name by the time it lands here. We do NOT
-  // silently fuzzy-resolve a user-supplied targetCompany — that would risk
-  // running the report against the wrong company. If targetCompany is
-  // imprecise, Tally returns empty data; the user is expected to first call
-  // set-active-company which guides them through the fuzzy-match confirmation.
-  if (!inputParams.has('targetCompany') && activeCompany) {
+  const reqCtx = currentMcpContext();
+  if (reqCtx?.profile === 'review-readonly' || reqCtx?.policy) {
+    const requested = inputParams.has('targetCompany') ? String(inputParams.get('targetCompany')).trim() : '';
+    if (requested && reqCtx.policy && !reqCtx.policy.isCompanyAllowed(reqCtx.principal, requested)) {
+      return { data: undefined, error: 'Access denied for the requested company.' };
+    }
+  } else if (!inputParams.has('targetCompany') && activeCompany) {
     inputParams.set('targetCompany', activeCompany);
   }
   return handlePull(reportName, inputParams);
@@ -4024,9 +4057,25 @@ export interface RegisterMcpServerOptions {
   reportStore?: ReportStore;
   mcpDomain?: string;
   downloadAuthMode?: ReportDownloadAuthMode;
+  profile?: McpProfile;
+  principal?: VerifiedPrincipal;
+  policy?: CompanyAuthorizer;
+  redactAudit?: boolean;
 }
 
 export async function registerMcpServer(options?: RegisterMcpServerOptions): Promise<McpServer> {
+  const serverProfile: McpProfile = options?.profile ?? parseMcpProfile(process.env.MCP_PROFILE);
+  const serverPrincipal = options?.principal;
+  const serverPolicy = options?.policy;
+  const serverRedactAudit = options?.redactAudit ?? (serverProfile === 'review-readonly');
+
+  const scopedLoadedCompanies = async (): Promise<string[]> => {
+    const names = await listLoadedCompanies();
+    const reqCtx = currentMcpContext();
+    const pol = reqCtx?.policy ?? serverPolicy;
+    const prin = reqCtx?.principal ?? serverPrincipal;
+    return pol ? pol.filterAllowedCompanies(prin, names) : names;
+  };
   const mcpServer = new McpServer({
     name: 'Claudally',
     title: 'Claudally',
@@ -4104,16 +4153,89 @@ export async function registerMcpServer(options?: RegisterMcpServerOptions): Pro
       const inner = wrapped;
       wrapped = async (args: any, extra: any) => showAfterPost(name, args, await inner(args, extra));
     }
+
+    if (!isToolAllowedInProfile(name, serverProfile)) {
+      return;
+    }
+
+    const innerTool = wrapped;
+    wrapped = async (args: any, extra: any) => {
+      const liveCtx = currentMcpContext();
+      const effectiveProfile = liveCtx?.profile ?? serverProfile;
+      const effectivePrincipal = liveCtx?.principal ?? serverPrincipal;
+      const effectivePolicy = liveCtx?.policy ?? serverPolicy;
+      const effectiveRedact = liveCtx?.redactAudit ?? serverRedactAudit;
+
+      let effectiveArgs = args ?? {};
+      let scopedCompany: string | undefined;
+
+      const hasCompanySchema = Boolean(schema.targetCompany);
+      if (hasCompanySchema && (effectivePolicy || effectiveProfile === 'review-readonly')) {
+        const rawTarget = typeof effectiveArgs.targetCompany === 'string' ? effectiveArgs.targetCompany.trim() : '';
+        if (rawTarget) {
+          if (effectivePolicy && !effectivePolicy.isCompanyAllowed(effectivePrincipal, rawTarget)) {
+            return runWithMcpContext(
+              { profile: effectiveProfile, principal: effectivePrincipal, policy: effectivePolicy, redactAudit: effectiveRedact, correlationId: liveCtx?.correlationId },
+              () => {
+                auditLog(name, { targetCompany: rawTarget }, 'denied', 0);
+                return errorResult('COMPANY_NOT_FOUND', {
+                  message: 'Access denied for the requested company.',
+                  retryable: false,
+                });
+              },
+            );
+          }
+          scopedCompany = rawTarget;
+        } else if (name !== 'generate-excel-report' && name !== 'export-table-to-excel') {
+          const allowed = await runWithMcpContext(
+            { profile: effectiveProfile, principal: effectivePrincipal, policy: effectivePolicy, redactAudit: effectiveRedact, correlationId: liveCtx?.correlationId },
+            () => scopedLoadedCompanies(),
+          );
+          if (allowed.length === 1) {
+            scopedCompany = allowed[0]!;
+            effectiveArgs = { ...effectiveArgs, targetCompany: scopedCompany };
+          } else {
+            return runWithMcpContext(
+              { profile: effectiveProfile, principal: effectivePrincipal, policy: effectivePolicy, redactAudit: effectiveRedact, correlationId: liveCtx?.correlationId },
+              () => {
+                auditLog(name, {}, 'denied', 0);
+                return errorResult('PRECONDITION_FAILED', {
+                  message: allowed.length === 0
+                    ? 'No authorized company is currently loaded in Tally.'
+                    : `Multiple authorized companies are loaded (${allowed.join(', ')}); pass targetCompany explicitly.`,
+                  retryable: false,
+                });
+              },
+            );
+          }
+        }
+      }
+
+      return runWithMcpContext(
+        {
+          profile: effectiveProfile,
+          principal: effectivePrincipal,
+          policy: effectivePolicy,
+          redactAudit: effectiveRedact,
+          correlationId: liveCtx?.correlationId,
+          targetCompany: scopedCompany,
+        },
+        () => innerTool(effectiveArgs, extra),
+      );
+    };
+
     return rawRegisterTool(name, config, wrapped);
   };
 
-  // The data-entry method, for every client: two prompts and a read-only tool. See feeding-guide.mts.
-  registerFeedingGuide(mcpServer, (toolName, durationMs) => auditLog(toolName, {}, 'success', durationMs));
-  registerUpdateCheck(mcpServer, getServerVersion, (toolName, durationMs) => auditLog(toolName, {}, 'success', durationMs));
+  if (serverProfile === 'full') {
+    // The data-entry method, for every client: two prompts and a read-only tool. See feeding-guide.mts.
+    registerFeedingGuide(mcpServer, (toolName, durationMs) => auditLog(toolName, {}, 'success', durationMs));
+    registerUpdateCheck(mcpServer, getServerVersion, (toolName, durationMs) => auditLog(toolName, {}, 'success', durationMs));
+  }
   registerExcelReportTools(mcpServer, {
     pull,
-    getActiveCompany: () => activeCompany,
-    listLoadedCompanies,
+    getActiveCompany: () => (serverProfile === 'full' && !serverPolicy ? activeCompany : null),
+    listLoadedCompanies: scopedLoadedCompanies,
     getCompanyPeriod: (company?: string) => fetchCompanyPeriod(company ?? null),
     isEducationalMode,
     auditLog,
@@ -4122,6 +4244,9 @@ export async function registerMcpServer(options?: RegisterMcpServerOptions): Pro
     reportStore: options?.reportStore,
     mcpDomain: options?.mcpDomain,
     downloadAuthMode: options?.downloadAuthMode,
+    profile: serverProfile,
+    principal: serverPrincipal,
+    policy: serverPolicy,
   });
 
   mcpServer.registerTool(
@@ -4711,6 +4836,21 @@ export async function registerMcpServer(options?: RegisterMcpServerOptions): Pro
     async (args) => {
       const start = Date.now();
       try {
+        const reqCtx = currentMcpContext();
+        const effectiveProfile = reqCtx?.profile ?? serverProfile;
+        if (effectiveProfile === 'review-readonly') {
+          const tallyReachable = await probeWithRetry(() => pingTally());
+          const authorizedCompanies = tallyReachable ? await scopedLoadedCompanies() : [];
+          const safeStatus = {
+            tallyReachable,
+            readonly: true,
+            profile: 'review-readonly',
+            edition: getTallyEdition(),
+            authorizedCompanies,
+          };
+          auditLog('status', {}, 'success', Date.now() - start);
+          return { content: [{ type: 'text', text: toolJson(safeStatus, null, 2) }] };
+        }
         const { tallyReachable, agentAlive, agentBusy } = await probeLiveness();
         const status: Record<string, unknown> = {
           tallyReachable,
@@ -4763,6 +4903,21 @@ export async function registerMcpServer(options?: RegisterMcpServerOptions): Pro
     async (args) => {
       const start = Date.now();
       try {
+        const reqCtx = currentMcpContext();
+        const effectiveProfile = reqCtx?.profile ?? serverProfile;
+        if (effectiveProfile === 'review-readonly') {
+          const tallyReachable = await probeWithRetry(() => pingTally());
+          const authorizedCompanies = tallyReachable ? await scopedLoadedCompanies() : [];
+          const safeStatus = {
+            tallyReachable,
+            readonly: true,
+            profile: 'review-readonly',
+            edition: getTallyEdition(),
+            authorizedCompanies,
+          };
+          auditLog('status', {}, 'success', Date.now() - start);
+          return { content: [{ type: 'text', text: toolJson(safeStatus, null, 2) }] };
+        }
         const { tallyReachable, agentAlive, agentBusy } = await probeLiveness();
         const context: Record<string, unknown> = {
           edition: getTallyEdition(),
@@ -4816,7 +4971,9 @@ export async function registerMcpServer(options?: RegisterMcpServerOptions): Pro
           const diag = describeTallyUnreachable();
           return errorResult('TALLY_DOWN', { ...diag, logs: 'pingTally failed before get-period.' });
         }
-        const company = (args.targetCompany && args.targetCompany.trim()) || activeCompany || null;
+        const reqCtx = currentMcpContext();
+        const company = (args.targetCompany && args.targetCompany.trim())
+          || (reqCtx?.profile === 'full' && !reqCtx?.policy ? activeCompany : null);
         const period = await fetchCompanyPeriod(company);
         if (!period.company && !period.fyFrom) {
           auditLog('get-period', args, 'error', Date.now() - start);
@@ -4893,12 +5050,14 @@ export async function registerMcpServer(options?: RegisterMcpServerOptions): Pro
     async (args) => {
       const start = Date.now();
       try {
-        const names = await listLoadedCompanies();
+        const names = await scopedLoadedCompanies();
         if (names.length === 0) {
           auditLog('list-loaded-companies', args, 'success', Date.now() - start);
-          return { content: [{ type: 'text', text: 'No companies are currently loaded in Tally. Use open-company to load one.' }] };
+          return { content: [{ type: 'text', text: 'No authorized companies are currently loaded in Tally.' }] };
         }
-        const tsv = 'name\tactive\n' + names.map(n => `${n}\t${activeCompany && n.toLowerCase() === activeCompany.toLowerCase() ? 'yes' : 'no'}`).join('\n');
+        const reqCtx = currentMcpContext();
+        const showActive = (reqCtx?.profile ?? serverProfile) === 'full' && !(reqCtx?.policy ?? serverPolicy);
+        const tsv = 'name\tactive\n' + names.map(n => `${n}\t${showActive && activeCompany && n.toLowerCase() === activeCompany.toLowerCase() ? 'yes' : 'no'}`).join('\n');
         auditLog('list-loaded-companies', args, 'success', Date.now() - start);
         return { content: [{ type: 'text', text: tsv }] };
       } catch (err) {

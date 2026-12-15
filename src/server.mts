@@ -2,6 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import dotenv from 'dotenv';
 import { createHttpApp } from './http-app.mjs';
+import { parseAuthMode, parseMcpProfile, type CompanyAuthorizer } from './auth/context.mjs';
+import { EntraJwtVerifier } from './auth/entra.mjs';
+import { loadAccessPolicyFile } from './auth/policy.mjs';
 import { parseIntEnv } from './utility.mjs';
 
 // Load .env from the install directory by ABSOLUTE path (next to dist/), independent of the process
@@ -35,20 +38,72 @@ try {
   }
 } catch {}
 
-// Require PASSWORD env var — fail startup if missing. Name the .env path we loaded so a service
-// that respawns here (issue #23) leaves an actionable line in logs/service.log instead of a silent
-// exit that reads as "Running but no port bound".
-if (!process.env.PASSWORD) {
-  const envPath = path.join(import.meta.dirname, '../.env');
-  console.error(`[security] FATAL: PASSWORD is not set. Expected it in ${envPath} (or the service environment). ` +
-    `The server cannot start without it. If running as the TallyMCP service, re-run the setup wizard to rewrite .env.`);
+let authMode;
+let mcpProfile;
+try {
+  authMode = parseAuthMode(process.env.AUTH_MODE);
+  mcpProfile = process.env.MCP_PROFILE
+    ? parseMcpProfile(process.env.MCP_PROFILE)
+    : (authMode === 'entra-jwt' ? 'review-readonly' : 'full');
+} catch (err) {
+  console.error(`[security] FATAL: ${err instanceof Error ? err.message : String(err)}`);
   process.exit(1);
 }
-const authPassword = process.env.PASSWORD;
 
-// The Express app (MCP transport + OAuth endpoints) lives in http-app.mts.
+let authPassword = process.env.PASSWORD || '';
+let entraVerifier: EntraJwtVerifier | undefined;
+let accessPolicy: CompanyAuthorizer | undefined;
+
+if (authMode === 'entra-jwt') {
+  const tenantId = (process.env.ENTRA_TENANT_ID || '').trim();
+  const audience = (process.env.ENTRA_AUDIENCE || '').trim();
+  const policyPath = (process.env.AUTH_POLICY_PATH || '').trim();
+  const requiredScopes = (process.env.ENTRA_REQUIRED_SCOPE || '')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean);
+  if (!tenantId || !audience || !policyPath) {
+    console.error('[security] FATAL: AUTH_MODE=entra-jwt requires ENTRA_TENANT_ID, ENTRA_AUDIENCE, and AUTH_POLICY_PATH.');
+    process.exit(1);
+  }
+  try {
+    entraVerifier = new EntraJwtVerifier({
+      tenantId,
+      audience,
+      requiredScopes,
+      issuer: process.env.ENTRA_ISSUER || undefined,
+      jwksUri: process.env.ENTRA_JWKS_URI || undefined,
+    });
+    accessPolicy = loadAccessPolicyFile(policyPath);
+  } catch (err) {
+    console.error(`[security] FATAL: Invalid Entra configuration — ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  }
+} else {
+  if (!authPassword) {
+    const envPath = path.join(import.meta.dirname, '../.env');
+    console.error(`[security] FATAL: PASSWORD is not set. Expected it in ${envPath} (or the service environment). ` +
+      `The server cannot start without it. If running as the TallyMCP service, re-run the setup wizard to rewrite .env.`);
+    process.exit(1);
+  }
+  const optionalPolicy = (process.env.AUTH_POLICY_PATH || '').trim();
+  if (optionalPolicy) {
+    try {
+      accessPolicy = loadAccessPolicyFile(optionalPolicy);
+    } catch (err) {
+      console.error(`[security] FATAL: Invalid AUTH_POLICY_PATH — ${err instanceof Error ? err.message : String(err)}`);
+      process.exit(1);
+    }
+  }
+}
+
+// The Express app (MCP transport + OAuth/Entra auth endpoints) lives in http-app.mts.
 const { app } = createHttpApp({
   password: authPassword,
+  authMode,
+  mcpProfile,
+  entraVerifier,
+  accessPolicy,
   adminSecret: process.env.ADMIN_SECRET || '',
   mcpDomain,
   stateDir: path.join(__dirname, '..'),

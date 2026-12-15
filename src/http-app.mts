@@ -12,19 +12,37 @@ import { parseIntEnv } from './utility.mjs';
 import * as store from './oauth-store.mjs';
 import { FailedAttemptBackoff, parseTrustProxy, type BackoffOptions } from './auth-backoff.mjs';
 import {
+  parseAuthMode,
+  parseMcpProfile,
+  runWithMcpContext,
+  type AuthMode,
+  type CompanyAuthorizer,
+  type McpProfile,
+  type VerifiedPrincipal,
+} from './auth/context.mjs';
+import type { EntraJwtVerifier } from './auth/entra.mjs';
+import {
   parseCookieHeader,
   parseReportDownloadAuthMode,
   ReportStore,
   type ReportDownloadAuthMode,
 } from './reports/store.mjs';
 
-// The Express application for remote (HTTP) mode: MCP transport + the OAuth endpoints in front of it.
+// The Express application for remote (HTTP) mode: MCP transport + the auth endpoints in front of it.
 // Building it is free of process-level side effects (no dotenv, no listen, no exit) so it can be
 // constructed in tests; src/server.mts owns startup, binding and shutdown.
 
 export interface HttpAppOptions {
-  /** OAuth password a human types on the authorize page. Required. */
-  password: string;
+  /** OAuth password a human types on the authorize page (required in 'local-oauth-password' mode). */
+  password?: string;
+  /** Authentication mode: 'local-oauth-password' (default) | 'entra-jwt'. */
+  authMode?: AuthMode;
+  /** Tool & capability profile: 'full' (default in local mode) | 'review-readonly' (default in entra mode). */
+  mcpProfile?: McpProfile;
+  /** Configured Entra JWT verifier (required when authMode === 'entra-jwt'). */
+  entraVerifier?: EntraJwtVerifier;
+  /** Company authorization policy enforced per authenticated principal. */
+  accessPolicy?: CompanyAuthorizer;
   /** Optional ADMIN_SECRET. */
   adminSecret?: string;
   /** Public base URL of this server (MCP_DOMAIN). */
@@ -46,9 +64,15 @@ export interface HttpAppOptions {
   authRateLimitWindowMs?: number;
   /** OAUTH_MAX_CLIENTS: cap on registered clients; idle ones are evicted first. Default 500. */
   maxClients?: number;
+  /** MCP_MAX_SESSIONS: max concurrent active MCP sessions. Default 200. */
+  maxSessions?: number;
+  /** MCP_SESSION_IDLE_TTL_MS: idle timeout for MCP sessions. Default 30 minutes. */
+  sessionIdleTtlMs?: number;
+  /** MCP_SESSION_MAX_LIFETIME_MS: absolute max lifetime for MCP sessions. Default 8 hours. */
+  sessionMaxLifetimeMs?: number;
   /** Optional shared ReportStore for generated Excel workbooks. */
   reportStore?: ReportStore;
-  /** Download authorization mode for /reports/:id ('session-or-password' | 'signed-token'). */
+  /** Download authorization mode for /reports/:id ('session-or-password' | 'signed-token' | 'entra-bearer'). */
   reportDownloadAuthMode?: ReportDownloadAuthMode;
 }
 
@@ -62,6 +86,18 @@ export interface HttpApp {
 export function createHttpApp(options: HttpAppOptions): HttpApp {
 const mcpDomain = options.mcpDomain;
 const __dirname = options.stateDir;
+const authMode: AuthMode = options.authMode ?? parseAuthMode(process.env.AUTH_MODE);
+const mcpProfile: McpProfile = options.mcpProfile ?? (process.env.MCP_PROFILE
+  ? parseMcpProfile(process.env.MCP_PROFILE)
+  : (authMode === 'entra-jwt' ? 'review-readonly' : 'full'));
+
+if (authMode === 'entra-jwt' && !options.entraVerifier) {
+  throw new Error('HttpAppOptions.entraVerifier is required when authMode is "entra-jwt".');
+}
+if (authMode === 'local-oauth-password' && typeof options.password !== 'string') {
+  throw new Error('HttpAppOptions.password is required when authMode is "local-oauth-password".');
+}
+
 const app = express();
 // Whose X-Forwarded-For to believe. Default: only a proxy on this machine (tunnel / reverse proxy);
 // a client connecting directly cannot choose the address the rate limiter sees.
@@ -118,7 +154,7 @@ const reportDownloadRateLimiter = rateLimit({
   message: { error: 'Too many report download requests, try again later' }
 });
 
-const authPassword = options.password;
+const authPassword = options.password ?? '';
 
 // Failed-attempt backoff shared by ALL clients, one per secret. The per-IP limiter above slows a
 // single address; these bound guessing that is spread across many (or spoofed) addresses.
@@ -153,23 +189,53 @@ if (adminSecret && !registrationRequiresSecret) {
 }
 
 const clientsFilePath = path.join(__dirname, '.oauth-clients.json');
-// Bearer + refresh secrets are persisted so a server restart / redeploy doesn't drop live sessions
-// (which would force every connected client to re-authenticate). Same directory + trust level as
-// .oauth-clients.json, which already persists client secrets.
+// Bearer + refresh secrets are persisted in local-oauth-password mode only; Entra mode avoids local token stores.
 const tokensFilePath = path.join(__dirname, '.oauth-tokens.json');
 
-const registeredClients = store.loadClients(clientsFilePath);
-console.log(`[oauth] Loaded ${registeredClients.size} persisted client(s)`);
-const saveClients = () => store.saveClients(clientsFilePath, registeredClients);
+const registeredClients = authMode === 'local-oauth-password'
+  ? store.loadClients(clientsFilePath)
+  : new Map<string, store.RegisteredClient>();
+const saveClients = () => {
+  if (authMode === 'local-oauth-password') store.saveClients(clientsFilePath, registeredClients);
+};
 const authorizationCodes = new Map<string, store.AuthorizationCode>();
 
-// Persisted token store: access + refresh tokens survive a restart so existing sessions stay valid.
-const { accessTokens, refreshTokens } = store.loadTokens(tokensFilePath);
-const saveTokens = () => store.saveTokens(tokensFilePath, { accessTokens, refreshTokens });
-console.log(`[oauth] Loaded ${accessTokens.size} access + ${refreshTokens.size} refresh token(s)`);
+const { accessTokens, refreshTokens } = authMode === 'local-oauth-password'
+  ? store.loadTokens(tokensFilePath)
+  : { accessTokens: new Map<string, store.AccessToken>(), refreshTokens: new Map<string, store.RefreshToken>() };
+const saveTokens = () => {
+  if (authMode === 'local-oauth-password') store.saveTokens(tokensFilePath, { accessTokens, refreshTokens });
+};
+if (authMode === 'local-oauth-password') {
+  console.log(`[oauth] Loaded ${registeredClients.size} persisted client(s)`);
+  console.log(`[oauth] Loaded ${accessTokens.size} access + ${refreshTokens.size} refresh token(s)`);
+} else {
+  console.log(`[auth] Mode: entra-jwt (profile=${mcpProfile}; local OAuth stores disabled)`);
+}
 
-const transports = new Map<string, StreamableHTTPServerTransport>();
-const reportDownloadAuthMode = options.reportDownloadAuthMode ?? parseReportDownloadAuthMode(process.env.REPORT_DOWNLOAD_AUTH);
+interface SessionEntry {
+  transport: StreamableHTTPServerTransport;
+  principal: VerifiedPrincipal;
+  createdAt: number;
+  lastSeenAt: number;
+}
+const transports = new Map<string, SessionEntry>();
+const maxSessions = Math.max(1, options.maxSessions ?? parseIntEnv(process.env.MCP_MAX_SESSIONS, 200));
+const sessionIdleTtlMs = Math.max(1000, options.sessionIdleTtlMs ?? parseIntEnv(process.env.MCP_SESSION_IDLE_TTL_MS, 30 * 60 * 1000));
+const sessionMaxLifetimeMs = Math.max(1000, options.sessionMaxLifetimeMs ?? parseIntEnv(process.env.MCP_SESSION_MAX_LIFETIME_MS, 8 * 60 * 60 * 1000));
+
+const pruneExpiredSessions = (now: number = Date.now()): void => {
+  for (const [sid, entry] of transports) {
+    if (now - entry.lastSeenAt >= sessionIdleTtlMs || now - entry.createdAt >= sessionMaxLifetimeMs) {
+      transports.delete(sid);
+      try { void entry.transport.close(); } catch {}
+    }
+  }
+};
+
+const reportDownloadAuthMode: ReportDownloadAuthMode = authMode === 'entra-jwt'
+  ? 'entra-bearer'
+  : (options.reportDownloadAuthMode ?? parseReportDownloadAuthMode(process.env.REPORT_DOWNLOAD_AUTH));
 const reportStore = options.reportStore ?? new ReportStore({
   ttlMs: parseIntEnv(process.env.REPORT_TTL_MS, 900000),
   maxReports: parseIntEnv(process.env.REPORT_MAX_COUNT, 50),
@@ -210,6 +276,7 @@ const cleanupTimer = setInterval(() => {
   }
   if (tokensChanged) saveTokens();
   reportStore.pruneExpired();
+  pruneExpiredSessions(now);
 
 }, parseIntEnv(process.env.TOKEN_CLEANUP_INTERVAL_MS, 60000)); // default every minute
 cleanupTimer.unref(); // housekeeping only — the listening socket is what keeps the process alive
@@ -226,48 +293,96 @@ const clientsInUse = (): Set<string> => {
 };
 
 // Every MCP route authenticates through this one function, so the three verbs cannot drift apart.
-const authenticate = (req: express.Request): store.AccessToken | undefined =>
-  store.validateBearerToken(req.headers['authorization'], accessTokens);
+const authenticate = async (req: express.Request): Promise<VerifiedPrincipal | undefined> => {
+  if (authMode === 'entra-jwt') {
+    const res = await options.entraVerifier!.verifyBearerHeader(req.headers['authorization']);
+    return res.ok ? res.principal : undefined;
+  }
+  const tok = store.validateBearerToken(req.headers['authorization'], accessTokens);
+  if (!tok) return undefined;
+  return {
+    authType: 'local-oauth',
+    tenantId: 'local',
+    objectId: tok.client_id,
+    clientId: tok.client_id,
+    scopes: ['email'],
+    roles: [],
+    groups: [],
+  };
+};
 
+const wwwAuthenticateHeader = `Bearer resource_metadata="${mcpDomain}/.well-known/oauth-protected-resource"`;
+const redactAudit = mcpProfile === 'review-readonly' || authMode === 'entra-jwt';
 
 // Handle POST requests for client-to-server communication
 const handleMcpRequest = async (req: express.Request, res: express.Response) => {
   const handleUnauthorized = () => {
-    res.status(401).json({
-      jsonrpc: '2.0',
-      error: {
-        code: -32000,
-        message: 'Unauthorized: No valid authentication token provided',
-      },
-      id: null,
-    });
+    res.status(401)
+      .header('WWW-Authenticate', wwwAuthenticateHeader)
+      .json({
+        jsonrpc: '2.0',
+        error: {
+          code: -32000,
+          message: 'Unauthorized: No valid authentication token provided',
+        },
+        id: null,
+      });
   };
 
-  if (!authenticate(req)) {
+  const principal = await authenticate(req);
+  if (!principal) {
     handleUnauthorized();
     return;
   }
 
+  pruneExpiredSessions();
+
   // Check for existing session ID
   const sessionId = req.headers['mcp-session-id'] as string | undefined;
-  const existingTransport = typeof sessionId === 'string' ? transports.get(sessionId) : undefined;
+  const existingEntry = typeof sessionId === 'string' ? transports.get(sessionId) : undefined;
   let transport: StreamableHTTPServerTransport;
 
-  if (existingTransport) {
-    // Reuse existing transport
-    transport = existingTransport;
+  if (existingEntry) {
+    if (existingEntry.principal.objectId !== principal.objectId || existingEntry.principal.tenantId !== principal.tenantId) {
+      res.status(403).json({
+        jsonrpc: '2.0',
+        error: {
+          code: -32000,
+          message: 'Forbidden: Session belongs to another principal',
+        },
+        id: null,
+      });
+      return;
+    }
+    existingEntry.lastSeenAt = Date.now();
+    existingEntry.principal = principal;
+    transport = existingEntry.transport;
   }
   else if (!sessionId && isInitializeRequest(req.body)) {
+    if (transports.size >= maxSessions) {
+      res.status(503).header('Retry-After', '30').json({
+        jsonrpc: '2.0',
+        error: {
+          code: -32000,
+          message: 'Server busy: Maximum active MCP sessions reached',
+        },
+        id: null,
+      });
+      return;
+    }
     // New initialization request
     transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => crypto.randomUUID(),
-      onsessioninitialized: (sessionId) => {
-        // Store the transport by session ID
-        transports.set(sessionId, transport);
+      onsessioninitialized: (newSessionId) => {
+        const now = Date.now();
+        transports.set(newSessionId, {
+          transport,
+          principal,
+          createdAt: now,
+          lastSeenAt: now,
+        });
       },
       // DNS rebinding protection — allow the configured domain host (hostname + port).
-      // The SDK compares against the raw Host header, which always includes the port for
-      // non-default ports, so `.hostname` ('localhost') would never match 'localhost:3000'.
       enableDnsRebindingProtection: true,
       allowedHosts: [new URL(mcpDomain).host],
     });
@@ -283,6 +398,10 @@ const handleMcpRequest = async (req: express.Request, res: express.Response) => 
       reportStore,
       mcpDomain,
       downloadAuthMode: reportDownloadAuthMode,
+      profile: mcpProfile,
+      principal,
+      policy: options.accessPolicy,
+      redactAudit,
     }); // Register the MCP server
     await mcpServer.connect(transport); // Connect the MCP server to the transport
 
@@ -300,8 +419,15 @@ const handleMcpRequest = async (req: express.Request, res: express.Response) => 
     return;
   }
 
-  // Handle the request
-  await transport.handleRequest(req, res, req.body);
+  await runWithMcpContext(
+    {
+      profile: mcpProfile,
+      principal: existingEntry?.principal ?? principal,
+      policy: options.accessPolicy,
+      redactAudit,
+    },
+    () => transport.handleRequest(req, res, req.body),
+  );
 }
 
 app.post('/mcp', handleMcpRequest);
@@ -309,19 +435,38 @@ app.post('/mcp', handleMcpRequest);
 // Reusable handler for GET and DELETE requests
 const handleSessionRequest = async (req: express.Request, res: express.Response) => {
   // Validate bearer token (same as POST /mcp)
-  if (!authenticate(req)) {
-    res.status(401).json({ error: 'Unauthorized: No valid authentication token provided' });
+  const principal = await authenticate(req);
+  if (!principal) {
+    res.status(401)
+      .header('WWW-Authenticate', wwwAuthenticateHeader)
+      .json({ error: 'Unauthorized: No valid authentication token provided' });
     return;
   }
 
+  pruneExpiredSessions();
+
   const sessionId = req.headers['mcp-session-id'] as string | undefined;
-  const transport = typeof sessionId === 'string' ? transports.get(sessionId) : undefined;
-  if (!transport) {
+  const entry = typeof sessionId === 'string' ? transports.get(sessionId) : undefined;
+  if (!entry) {
     res.status(400).send('Invalid or missing session ID');
     return;
   }
+  if (entry.principal.objectId !== principal.objectId || entry.principal.tenantId !== principal.tenantId) {
+    res.status(403).json({ error: 'Forbidden: Session belongs to another principal' });
+    return;
+  }
+  entry.lastSeenAt = Date.now();
+  entry.principal = principal;
 
-  await transport.handleRequest(req, res);
+  await runWithMcpContext(
+    {
+      profile: mcpProfile,
+      principal: entry.principal,
+      policy: options.accessPolicy,
+      redactAudit,
+    },
+    () => entry.transport.handleRequest(req, res),
+  );
 };
 
 // Handle GET requests for server-to-client notifications via SSE
@@ -331,7 +476,16 @@ app.get('/mcp', handleSessionRequest);
 app.delete('/mcp', handleSessionRequest);
 
 const handleOAuthProtectedResource = (req: express.Request, res: express.Response) => {
-  res.status(200).json({
+  if (authMode === 'entra-jwt') {
+    const scopes = options.entraVerifier!.configuredScopes;
+    return res.status(200).json({
+      resource: `${mcpDomain}/mcp`,
+      authorization_servers: [options.entraVerifier!.issuer],
+      bearer_methods_supported: ['header'],
+      scopes_supported: scopes.length > 0 ? scopes : ['Tally.Read']
+    });
+  }
+  return res.status(200).json({
     resource: `${mcpDomain}/mcp`,
     authorization_servers: [`${mcpDomain}`],
     bearer_methods_supported: ['header'],
@@ -343,7 +497,10 @@ app.get('/.well-known/oauth-protected-resource', handleOAuthProtectedResource);
 app.get('/.well-known/oauth-protected-resource/mcp', handleOAuthProtectedResource);
 
 const handleOAuthAuthorizationServer = (req: express.Request, res: express.Response) => {
-  res.status(200).json(
+  if (authMode === 'entra-jwt') {
+    return res.status(404).json({ error: 'Not available in Entra auth mode' });
+  }
+  return res.status(200).json(
     {
       issuer: mcpDomain,
       authorization_endpoint: `${mcpDomain}/authorize`,
@@ -362,11 +519,9 @@ const handleOAuthAuthorizationServer = (req: express.Request, res: express.Respo
 app.get('/.well-known/oauth-authorization-server', handleOAuthAuthorizationServer);
 
 // Opt-in, unauthenticated health endpoint for uptime monitors / support tooling
-// (#25). Disabled by default; set STATUS_ENDPOINT_PUBLIC=1 to expose it. Returns
-// the server's self-report (agent ping, Tally reachability, edition, build).
-// 200 when healthy, 503 when Tally is unreachable so monitors read green/red.
+// (#25). Disabled by default and always disabled in entra-jwt mode.
 app.get('/status', async (_req: express.Request, res: express.Response) => {
-  if (!isStatusEndpointEnabled()) {
+  if (authMode === 'entra-jwt' || !isStatusEndpointEnabled()) {
     res.status(404).json({ error: 'Not found' });
     return;
   }
@@ -378,6 +533,14 @@ app.get('/status', async (_req: express.Request, res: express.Response) => {
   }
 });
 
+if (authMode === 'entra-jwt') {
+  const disabledAuthRoute = (_req: express.Request, res: express.Response) =>
+    res.status(404).json({ error: 'Not available in Entra auth mode' });
+  app.all('/register', disabledAuthRoute);
+  app.all('/authorize', disabledAuthRoute);
+  app.all('/token', disabledAuthRoute);
+  app.all('/reports/auth', disabledAuthRoute);
+}
 
 app.post('/register', authRateLimiter, (req, res) => {
   // Dynamic client registration (RFC 7591). Claude and VS Code register themselves without any
@@ -787,7 +950,7 @@ app.post('/reports/auth', authRateLimiter, (req, res) => {
   return res.redirect(303, nextPath);
 });
 
-app.get('/reports/:reportId', reportDownloadRateLimiter, (req, res) => {
+app.get('/reports/:reportId', reportDownloadRateLimiter, async (req, res) => {
   const accept = req.headers['accept'] || '';
   const wantsJson = Boolean(req.headers['authorization']) || accept.includes('application/json');
   const wantsHtmlBrowser = !wantsJson && accept.includes('text/html');
@@ -802,8 +965,43 @@ app.get('/reports/:reportId', reportDownloadRateLimiter, (req, res) => {
     return setPrivateNoCacheHeaders(res.status(400)).json({ error: 'Invalid report ID' });
   }
 
-  const hasBearer = Boolean(authenticate(req));
-  let authorized = hasBearer;
+  const principal = await authenticate(req);
+  if (authMode === 'entra-jwt') {
+    if (!principal) {
+      if (wantsHtmlBrowser) {
+        return setPrivateNoCacheHeaders(res.status(401))
+          .header('WWW-Authenticate', wwwAuthenticateHeader)
+          .header('Content-Type', 'text/html; charset=utf-8')
+          .send(renderReportStatusHtml(
+            'Authentication Required',
+            'Downloading reports requires a valid Microsoft Entra ID Bearer token for the report owner.',
+          ));
+      }
+      return setPrivateNoCacheHeaders(res.status(401))
+        .header('WWW-Authenticate', wwwAuthenticateHeader)
+        .json({ error: 'Unauthorized: Valid Entra Bearer token required to download report' });
+    }
+    const record = reportStore.get(reportId);
+    if (!record) {
+      return setPrivateNoCacheHeaders(res.status(404)).json({
+        error: 'Report not found or expired. Please regenerate the Excel report.',
+      });
+    }
+    if (!record.ownerOid || record.ownerOid !== principal.objectId || (record.tenantId && record.tenantId !== principal.tenantId)) {
+      return setPrivateNoCacheHeaders(res.status(403)).json({
+        error: 'Forbidden: Report belongs to another principal',
+      });
+    }
+    console.log(`[reports] download reportId=${record.id} type=${record.reportType} bytes=${record.sizeBytes}`);
+    return setPrivateNoCacheHeaders(res.status(200))
+      .header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+      .header('Content-Disposition', `attachment; filename="${record.fileName}"`)
+      .header('Content-Length', String(record.sizeBytes))
+      .header('X-Content-Type-Options', 'nosniff')
+      .send(record.buffer);
+  }
+
+  let authorized = Boolean(principal);
   if (!authorized && reportDownloadAuthMode === 'signed-token') {
     authorized = reportStore.verifySignedToken(reportId, req.query.token);
   }
@@ -871,8 +1069,8 @@ app.use((err: unknown, _req: express.Request, res: express.Response, next: expre
 
 const close = () => {
   clearInterval(cleanupTimer);
-  for (const transport of transports.values()) {
-    try { void transport.close(); } catch {}
+  for (const entry of transports.values()) {
+    try { void entry.transport.close(); } catch {}
   }
 };
 

@@ -9,6 +9,8 @@ export interface StoredReport {
   reportType: ReportType | 'table_export';
   title: string;
   company: string;
+  ownerOid?: string;
+  tenantId?: string;
   buffer: Buffer;
   sizeBytes: number;
   createdAt: number;
@@ -23,10 +25,13 @@ export interface ReportStoreOptions {
   now?: () => number;
 }
 
-export type ReportDownloadAuthMode = 'session-or-password' | 'signed-token';
+export type ReportDownloadAuthMode = 'session-or-password' | 'signed-token' | 'entra-bearer';
 
 export function parseReportDownloadAuthMode(raw: string | undefined): ReportDownloadAuthMode {
-  return (raw ?? '').trim().toLowerCase() === 'signed-token' ? 'signed-token' : 'session-or-password';
+  const norm = (raw ?? '').trim().toLowerCase();
+  if (norm === 'signed-token') return 'signed-token';
+  if (norm === 'entra-bearer') return 'entra-bearer';
+  return 'session-or-password';
 }
 
 export function sanitizeDownloadFileName(name: string): string {
@@ -87,6 +92,8 @@ export class ReportStore {
     reportType: ReportType | 'table_export';
     title: string;
     company: string;
+    ownerOid?: string;
+    tenantId?: string;
     buffer: Buffer;
   }): StoredReport {
     this.pruneExpired();
@@ -111,6 +118,8 @@ export class ReportStore {
       reportType: input.reportType,
       title: input.title,
       company: input.company,
+      ...(input.ownerOid ? { ownerOid: input.ownerOid } : {}),
+      ...(input.tenantId ? { tenantId: input.tenantId } : {}),
       buffer: input.buffer,
       sizeBytes,
       createdAt: now,

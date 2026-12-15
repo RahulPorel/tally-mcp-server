@@ -1,11 +1,40 @@
 import duckdb from '@duckdb/node-api';
 import crypto from 'node:crypto';
+import { currentMcpContext, type CompanyAuthorizer, type VerifiedPrincipal } from './auth/context.mjs';
 import { ModelPullReportOutputFieldInfo } from './models.mjs';
 import { reportColumnMetadata } from './tally.mjs';
 import { parseIntEnv } from './utility.mjs';
 
 const instance = await duckdb.DuckDBInstance.create(':memory:');
 const conn = await instance.connect();
+const tableOwnership = new Map<string, { ownerOid?: string; tenantId?: string; company?: string }>();
+
+export function checkTableAccess(
+    tableId: string,
+    opts: {
+        ownerOid?: string;
+        tenantId?: string;
+        policy?: CompanyAuthorizer;
+        principal?: VerifiedPrincipal;
+        requireOwner?: boolean;
+    }
+): string | null {
+    const meta = tableOwnership.get(tableId);
+    if (opts.requireOwner) {
+        if (!meta || !meta.ownerOid) {
+            return 'Unknown or expired table reference for this authenticated session.';
+        }
+        if (meta.ownerOid !== opts.ownerOid || (meta.tenantId && meta.tenantId !== opts.tenantId)) {
+            return 'Access denied: cached table belongs to another principal.';
+        }
+    }
+    if (opts.policy && meta?.company) {
+        if (!opts.policy.isCompanyAllowed(opts.principal, meta.company)) {
+            return 'Access denied for company associated with this cached table.';
+        }
+    }
+    return null;
+}
 
 // Disable external file access to prevent DuckDB file-system escape attacks
 await conn.run("SET enable_external_access = false;");
@@ -52,7 +81,11 @@ export function calendarDaysSinceEpoch(value: Date): number {
     return Math.round(Date.UTC(value.getFullYear(), value.getMonth(), value.getDate()) / (1000 * 60 * 60 * 24));
 }
 
-export function cacheTable(reportName: string, data: any[]): Promise<string> {
+export function cacheTable(
+    reportName: string,
+    data: any[],
+    ownerMeta?: { ownerOid?: string; tenantId?: string; company?: string }
+): Promise<string> {
 
     return new Promise<string>(async (resolve, reject) => {
         try {
@@ -60,6 +93,7 @@ export function cacheTable(reportName: string, data: any[]): Promise<string> {
             if (!data || data.length === 0)
                 return resolve('');
 
+            const reqCtx = currentMcpContext();
             const columns: ModelPullReportOutputFieldInfo[] = reportColumnMetadata(reportName) || [];
 
             // generate a random table name
@@ -124,9 +158,18 @@ export function cacheTable(reportName: string, data: any[]): Promise<string> {
             }
             dbAppender.closeSync(); // commit output into the table
 
+            tableOwnership.set(tableId, {
+                ownerOid: ownerMeta?.ownerOid ?? reqCtx?.principal?.objectId,
+                tenantId: ownerMeta?.tenantId ?? reqCtx?.principal?.tenantId,
+                company: ownerMeta?.company ?? reqCtx?.targetCompany,
+            });
+
             // set timeout to drop the table after configured retention period
             const tableRetentionMs = parseIntEnv(process.env.DB_TABLE_RETENTION_MS, 900000); // default 15 min
-            setTimeout(async () => await conn.run(`DROP TABLE IF EXISTS ${tableId};`), tableRetentionMs).unref();
+            setTimeout(async () => {
+                tableOwnership.delete(tableId);
+                await conn.run(`DROP TABLE IF EXISTS ${tableId};`);
+            }, tableRetentionMs).unref();
 
             resolve(tableId);
         } catch (err) {
