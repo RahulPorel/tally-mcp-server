@@ -742,8 +742,8 @@ export function connectionDetails(launch: LaunchSpec, env: Record<string, string
 /** The same details as text a person can paste from. Plain ASCII: it goes through a Windows console and the clipboard. */
 export function formatConnectionDetails(d: ConnectionDetails): string {
   const lines = [
-    'Claudally connection details',
-    '============================',
+    'Matrix3D Tally MCP connection details',
+    '=====================================',
     '',
     '1. LOCAL - for an AI app or agent running on this PC (stdio)',
     '',

@@ -25,6 +25,14 @@ test('stateRoot: Windows paths, as the MSIX launcher sets them', () => {
   assert.equal(stateRoot({ CLAUDALLY_STATE_DIR: 'Claudally' }, 'C:\\Program Files\\WindowsApps\\X', path.win32), 'C:\\Program Files\\WindowsApps\\X');
 });
 
+test('stateRoot: TALLY_MCP_STATE_DIR overrides fallback and legacy CLAUDALLY_STATE_DIR', () => {
+  const install = path.resolve('/opt/tally-mcp');
+  const preferred = path.resolve('/home/u/.matrix3d-tally-state');
+  const legacy = path.resolve('/home/u/.legacy-state');
+  assert.equal(stateRoot({ TALLY_MCP_STATE_DIR: preferred, CLAUDALLY_STATE_DIR: legacy }, install), preferred);
+  assert.equal(stateRoot({ TALLY_MCP_STATE_DIR: 'relative', CLAUDALLY_STATE_DIR: legacy }, install), install);
+});
+
 test('installRoot is the folder above the compiled module', () => {
   assert.equal(installRoot(), path.resolve(import.meta.dirname, '..'));
 });

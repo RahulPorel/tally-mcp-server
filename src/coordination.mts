@@ -31,9 +31,8 @@ export function coordinationDir(env: NodeJS.ProcessEnv = process.env): string {
   const configured = (env.TALLY_DATA_PATH ?? '').trim();
   if (configured) return configured;
   // Off Windows (tests, a Linux remote server) there is no Tally data folder. Use a folder only this
-  // user can reach, not the shared temp dir: in /tmp another local user could create claudally/
-  // first and plant links or lock files there. Every process of the same user agrees on this path.
-  return process.platform === 'win32' ? DEFAULT_TALLY_DATA_PATH : path.join(os.homedir(), '.claudally', 'coordination');
+  // user can reach, not the shared temp dir. Every process of the same user agrees on this path.
+  return process.platform === 'win32' ? DEFAULT_TALLY_DATA_PATH : path.join(os.homedir(), '.matrix3d-tally-mcp', 'coordination');
 }
 
 // On Windows, renaming over a file fails with EPERM/EACCES/EBUSY while another handle has the target
@@ -149,7 +148,8 @@ export function recordActivity(
   opts: { env?: NodeJS.ProcessEnv; now?: Date; hideForScreenshot?: boolean } = {}
 ): string | undefined {
   try {
-    if ((opts.env ?? process.env).CLAUDALLY_NO_ACTIVITY === '1') return undefined;
+    const rawEnv = opts.env ?? process.env;
+    if (rawEnv.TALLY_MCP_NO_ACTIVITY === '1' || rawEnv.CLAUDALLY_NO_ACTIVITY === '1') return undefined;
     const file = activityFile(process.pid, opts.env);
     const merged = mergeActivity(file, kind, tool, !!opts.hideForScreenshot);
     const rec: ActivityRecord = { schemaVersion: 1, kind: merged.kind, tool: merged.tool, at: (opts.now ?? new Date()).toISOString(), pid: process.pid };

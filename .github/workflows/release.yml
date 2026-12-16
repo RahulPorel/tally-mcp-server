@@ -188,12 +188,6 @@ jobs:
           npx tsc --noEmit
           npm test
 
-      # The Claude Desktop extension (#40): a small launcher for the installed server, zipped from
-      # mcpb/ with Node built-ins only (no dependency). The script refuses a manifest whose version
-      # differs from package.json, which the version step above has already tied to the tag.
-      - name: Build Claude Desktop extension
-        run: npm run build:mcpb
-
       # Pinned + hash-verified, installed portable into its own directory, and passed to the build
       # by path - never whichever ISCC the runner image or `choco install` happens to provide.
       - name: Install Inno Setup (pinned)
@@ -204,12 +198,6 @@ jobs:
       - name: Build installer
         shell: pwsh
         run: |
-          # HASHTABLE splatting, not array splatting. An array splat passes its elements
-          # POSITIONALLY, so '-DownloadDeps' did not bind the switch — the script silently skipped
-          # staging Node and then failed on the "node.exe not found" check. A hashtable binds by
-          # name and is the only correct way to pass a switch this way.
-          # Not named $args: that is a PowerShell automatic variable.
-          # Dependency hashes are pinned in build-installer.ps1 itself; nothing here can relax them.
           $buildArgs = @{
             DownloadDeps  = $true
             Version       = '${{ steps.ver.outputs.version }}'
@@ -217,7 +205,7 @@ jobs:
           }
           & .\scripts\installer\build-installer.ps1 @buildArgs
 
-      - name: Hash the installer and the extension
+      - name: Hash the installer
         id: hash
         shell: pwsh
         run: |
@@ -230,24 +218,13 @@ jobs:
           "name=$($exe.Name)"      | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "sha=$sha"               | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
-          $mcpb = Get-ChildItem dist-mcpb\claudally-*.mcpb | Select-Object -First 1
-          if (-not $mcpb) { throw "No extension produced in dist-mcpb/" }
-          $mcpbSha = (Get-FileHash -Path $mcpb.FullName -Algorithm SHA256).Hash.ToLower()
-          "$mcpbSha  $($mcpb.Name)" | Out-File -FilePath "$($mcpb.FullName).sha256" -Encoding ascii
-          Write-Host "$($mcpb.Name)  $($mcpb.Length) bytes  sha256=$mcpbSha"
-          "mcpb_path=$($mcpb.FullName)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          "mcpb_name=$($mcpb.Name)"     | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          "mcpb_sha=$mcpbSha"           | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-
       - name: Upload build artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: Claudally-Setup-${{ steps.ver.outputs.version }}
+          name: Matrix3D-Tally-MCP-Setup-${{ steps.ver.outputs.version }}
           path: |
             dist-installer/Claudally-Setup-*.exe
             dist-installer/Claudally-Setup-*.exe.sha256
-            dist-mcpb/claudally-*.mcpb
-            dist-mcpb/claudally-*.mcpb.sha256
           retention-days: 14
 
       # Cryptographic provenance: proves this exact binary was produced by this workflow, from this
@@ -259,11 +236,7 @@ jobs:
         with:
           subject-path: |
             ${{ steps.hash.outputs.path }}
-            ${{ steps.hash.outputs.mcpb_path }}
 
-      # Notes come from .github/release-notes.md.tmpl so they can be edited without touching this
-      # workflow. A manual dispatch produces a DRAFT, so a build can be exercised end to end
-      # without publishing something a customer might install. Tag pushes publish for real.
       - name: Publish release
         shell: pwsh
         env:
@@ -278,8 +251,6 @@ jobs:
           $notes = $notes.Replace('{{VERSION}}', $v)
           $notes = $notes.Replace('{{FILE}}', '${{ steps.hash.outputs.name }}')
           $notes = $notes.Replace('{{SHA}}', '${{ steps.hash.outputs.sha }}')
-          $notes = $notes.Replace('{{MCPB_FILE}}', '${{ steps.hash.outputs.mcpb_name }}')
-          $notes = $notes.Replace('{{MCPB_SHA}}', '${{ steps.hash.outputs.mcpb_sha }}')
           $notesFile = Join-Path $env:RUNNER_TEMP 'release-notes.md'
           $notes | Out-File -FilePath $notesFile -Encoding utf8
 
@@ -287,26 +258,10 @@ jobs:
             "v$v",
             '${{ steps.hash.outputs.path }}',
             '${{ steps.hash.outputs.path }}.sha256',
-            '${{ steps.hash.outputs.mcpb_path }}',
-            '${{ steps.hash.outputs.mcpb_path }}.sha256',
-            '--title', "Claudally $v",
+            '--title', "Matrix3D Tally MCP $v",
             '--notes-file', $notesFile
           )
           if ('${{ github.event_name }}' -eq 'workflow_dispatch') { $createArgs += '--draft' }
 
           gh release create @createArgs
           if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }
-
-  # Refresh the landing page so its download button and verification hash describe the release we
-  # just published. Invoked as a reusable workflow rather than left to pages.yml's own `release`
-  # trigger, which cannot fire for a release created with GITHUB_TOKEN. Skipped with the build when
-  # `check` finds the release already exists: publishing a draft by hand is a real user's event, so
-  # pages.yml's own `release` trigger refreshes the site for that one (#43).
-  publish-site:
-    name: Republish landing page
-    needs: build
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    uses: ./.github/workflows/pages.yml

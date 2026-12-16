@@ -1,7 +1,7 @@
 {
   "name": "tally-mcp-server",
   "version": "0.11.5",
-  "description": "Tally Prime MCP (Model Context Protocol) Server implementation to feed Tally Prime ERP data to any LLM client supporting MCP, such as Claude or ChatGPT",
+  "description": "Matrix3D Tally MCP — read-only TallyPrime ERP to MCP / Microsoft Copilot Studio server (modified fork based on Tally Prime MCP Server)",
   "main": "dist/server.mjs",
   "scripts": {
     "build": "tsc",
@@ -9,8 +9,7 @@
     "dev:stop": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev-stop-local.ps1",
     "dev:server": "node --watch --env-file=.env dist/server.mjs",
     "dev:build": "tsc --watch",
-    "test": "npm run build && cd dist && node --test",
-    "build:mcpb": "node scripts/build-mcpb.mjs"
+    "test": "npm run build && cd dist && node --test"
   },
   "repository": {
     "type": "git",

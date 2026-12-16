@@ -22,15 +22,14 @@ Maintainers are responsible for:
 - Ensuring security of the codebase
 - Maintaining CI/CD pipelines
 
+## Downstream Fork (Matrix3D Tally MCP)
+
+Matrix3D maintains internal enterprise read-only hardening (Entra ID JWT authentication, company/tool RBAC, and Excel management reporting) in this fork under AGPL-3.0-or-later, preserving Jina Code Systems LLP and Dhananjay Gokhale attribution as required by [NOTICE](NOTICE).
+
 ## Deployment
 
-The production instance is deployed automatically via GitHub Actions on push to `main`:
-
-- **Self-hosted runner** on Windows GCloud VM
-- **NSSM service** (`TallyMCP`) manages the Node.js process
-- **Caddy** reverse proxy handles HTTPS termination
-
-See `.github/workflows/deploy.yml` for the full pipeline.
+- **Windows Service (NSSM/WinSW)** runs `dist/server.mjs` bound to `127.0.0.1:3000`
+- **Caddy** reverse proxy terminates HTTPS (`:443`) in front of `/mcp`
 
 ## Becoming a Maintainer
 

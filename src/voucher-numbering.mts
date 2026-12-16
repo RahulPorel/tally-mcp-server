@@ -44,9 +44,9 @@ export function buildVoucherTypeNumberingXml(company?: string): string {
   const svCompany = company ? `<SVCURRENTCOMPANY>${xmlName(company)}</SVCURRENTCOMPANY>` : '';
   return `<?xml version="1.0" encoding="utf-8"?>` +
     `<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE>` +
-    `<ID>ClaudallyVchTypeNumbering</ID></HEADER><BODY><DESC><STATICVARIABLES>` +
+    `<ID>Matrix3dTallyVchTypeNumbering</ID></HEADER><BODY><DESC><STATICVARIABLES>` +
     `<SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>${svCompany}</STATICVARIABLES>` +
-    `<TDL><TDLMESSAGE><COLLECTION NAME="ClaudallyVchTypeNumbering" ISMODIFY="No">` +
+    `<TDL><TDLMESSAGE><COLLECTION NAME="Matrix3dTallyVchTypeNumbering" ISMODIFY="No">` +
     `<TYPE>${escapeXml('VoucherType')}</TYPE><NATIVEMETHOD>Name</NATIVEMETHOD><NATIVEMETHOD>NumberingMethod</NATIVEMETHOD>` +
     `</COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>`;
 }

@@ -227,7 +227,7 @@ test('a 500-row CSV: preview with errors by row number, chunked post under one b
   let nextId = 5000;
   const tally = await startFakeTally(xml => {
     if (/MCPLoadedCompaniesList/.test(xml)) return '<ENVELOPE><COMPANY NAME="Acme Traders"/></ENVELOPE>';
-    if (/ClaudallyVchTypeNumbering/.test(xml)) return '<ENVELOPE><VOUCHERTYPE NAME="Receipt"><NUMBERINGMETHOD>Automatic</NUMBERINGMETHOD></VOUCHERTYPE></ENVELOPE>';
+    if (/Matrix3dTallyVchTypeNumbering/.test(xml)) return '<ENVELOPE><VOUCHERTYPE NAME="Receipt"><NUMBERINGMETHOD>Automatic</NUMBERINGMETHOD></VOUCHERTYPE></ENVELOPE>';
     if (!isImport(xml)) return undefined;
     const block = voucherBlockOf(xml);
     if (rejectParty250 && /Party 250</.test(block)) return importRejected("Ledger 'Party 250' does not exist!");
@@ -311,7 +311,7 @@ test('a 500-row CSV: preview with errors by row number, chunked post under one b
 test('XLSX shape B through the tool: grouped vouchers, serial dates, a manual number used twice in the file', async () => {
   const tally = await startFakeTally(xml => {
     if (/MCPLoadedCompaniesList/.test(xml)) return '<ENVELOPE><COMPANY NAME="Acme Traders"/></ENVELOPE>';
-    if (/ClaudallyVchTypeNumbering/.test(xml)) return '<ENVELOPE><VOUCHERTYPE NAME="Journal"><NUMBERINGMETHOD>Manual</NUMBERINGMETHOD></VOUCHERTYPE></ENVELOPE>';
+    if (/Matrix3dTallyVchTypeNumbering/.test(xml)) return '<ENVELOPE><VOUCHERTYPE NAME="Journal"><NUMBERINGMETHOD>Manual</NUMBERINGMETHOD></VOUCHERTYPE></ENVELOPE>';
     return undefined;
   });
   const { call, close } = await connect();

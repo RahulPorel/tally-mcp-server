@@ -104,7 +104,9 @@ function Get-ClientFriendlyName {
 function Get-ClientSightings {
     $out = @{}
     $globs = @(
+        (Join-Path $env:LOCALAPPDATA 'Matrix3DTallyMCP\clients\*.json'),
         (Join-Path $env:LOCALAPPDATA 'Claudally\clients\*.json'),
+        (Join-Path $env:LOCALAPPDATA 'Packages\*\LocalCache\Local\Matrix3DTallyMCP\clients\*.json'),
         (Join-Path $env:LOCALAPPDATA 'Packages\*\LocalCache\Local\Claudally\clients\*.json')
     )
     foreach ($g in $globs) {
@@ -223,7 +225,7 @@ function Invoke-ConnectApp {
     }
     [System.Windows.Forms.MessageBox]::Show(
         "Tally is set up for $Label.`r`n`r`n$Label reads this only when it starts: quit it completely (close every $Label window) and open it again. The Tally tools appear after that.",
-        'Claudally', 'OK', 'Information') | Out-Null
+        'Matrix3D Tally MCP', 'OK', 'Information') | Out-Null
 }
 
 # Row button handler. Tag = @{ Action; Target; Label }.
@@ -233,10 +235,10 @@ function Invoke-AiAppAction {
     Invoke-ConnectApp -Target $Info.Target -Label $Info.Label
 }
 
-# --- #39 Offer to connect apps installed after Claudally ----------------------------------------
+# --- #39 Offer to connect apps installed after setup ---------------------------------------------
 
 function Get-TrayStatePath {
-    $dir = Join-Path $env:LOCALAPPDATA 'Claudally'
+    $dir = Join-Path $env:LOCALAPPDATA 'Matrix3DTallyMCP'
     if (-not (Test-Path -LiteralPath $dir)) {
         try { New-Item -ItemType Directory -Path $dir -Force | Out-Null } catch { return $null }
     }
@@ -287,7 +289,7 @@ function Invoke-LateInstallOffers {
             Save-TrayState -St $st
             $script:BalloonAction = "connect:$($app.Target)|$($app.Label)"
             $tray.ShowBalloonTip(15000, "Connect $($app.Label) to Tally?",
-                "$($app.Label) is installed on this PC. Click here and Claudally will connect it to Tally.",
+                "$($app.Label) is installed on this PC. Click here and Matrix3D Tally MCP will connect it to Tally.",
                 [System.Windows.Forms.ToolTipIcon]::Info)
             return
         }

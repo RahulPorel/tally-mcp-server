@@ -75,7 +75,9 @@ if (-not $InstallDir -or -not $InstallDir.Trim()) {
 # ---------------------------------------------------------------------------
 $Script:Packaged = ($env:CLAUDALLY_PACKAGED -eq '1')
 $StateDir = $InstallDir
-if ($env:CLAUDALLY_STATE_DIR -and [System.IO.Path]::IsPathRooted($env:CLAUDALLY_STATE_DIR)) {
+if ($env:TALLY_MCP_STATE_DIR -and [System.IO.Path]::IsPathRooted($env:TALLY_MCP_STATE_DIR)) {
+    $StateDir = $env:TALLY_MCP_STATE_DIR.TrimEnd('\')
+} elseif ($env:CLAUDALLY_STATE_DIR -and [System.IO.Path]::IsPathRooted($env:CLAUDALLY_STATE_DIR)) {
     $StateDir = $env:CLAUDALLY_STATE_DIR.TrimEnd('\')
 }
 $Script:OwnEntryNeedle = $InstallDir
@@ -209,8 +211,6 @@ $State = [hashtable]::Synchronized(@{
     AgentWasRunning  = $false  # for toast on agent crash
     ServiceWasRunning = $false # for toast on service stop
     DeploymentMode   = 'remote' # local | remote, from .env. Decides which rows MEAN anything.
-    LatestVersion    = ''      # newest published version, or '' if unknown/not checked
-    UpdateAvailable  = $false  # LatestVersion is newer than the one installed
     ClientConfigured = $null   # $true / $false / $null (not checked yet) - local mode only
     ClaudeLoad       = $null   # 'loaded' / 'restart' / 'missing' / $null (Claude Desktop not running, or too early to say)
     PreviousClaudeLoad = $null
@@ -292,7 +292,9 @@ function Get-ClaudeLoadState {
         # Sightings land in our own LOCALAPPDATA, or - when Windows virtualizes the packaged app's
         # child processes - in that package's private LocalCache\Local. Look in both.
         $globs = @(
+            (Join-Path $env:LOCALAPPDATA 'Matrix3DTallyMCP\clients\*.json'),
             (Join-Path $env:LOCALAPPDATA 'Claudally\clients\*.json'),
+            (Join-Path $env:LOCALAPPDATA 'Packages\Claude_*\LocalCache\Local\Matrix3DTallyMCP\clients\*.json'),
             (Join-Path $env:LOCALAPPDATA 'Packages\Claude_*\LocalCache\Local\Claudally\clients\*.json')
         )
         foreach ($g in $globs) {
@@ -359,31 +361,31 @@ function Restart-ClaudeDesktop {
 function Invoke-ClaudeAutoFix {
     $script = Join-Path $InstallDir 'scripts\installer\connect-client.ps1'
     if (-not (Test-Path -LiteralPath $script)) {
-        [System.Windows.Forms.MessageBox]::Show("The connect step is missing from this install ($script). Reinstall Claudally to repair it.", 'Claudally', 'OK', 'Warning') | Out-Null
+        [System.Windows.Forms.MessageBox]::Show("The connect step is missing from this install ($script).", 'Matrix3D Tally MCP', 'OK', 'Warning') | Out-Null
         return
     }
     $p = Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -Wait -PassThru `
             -ArgumentList "-ExecutionPolicy Bypass -NoProfile -File `"$script`" -InstallDir `"$InstallDir`" -Target claude-desktop"
     if ($p.ExitCode -eq 1) {
         $ans = [System.Windows.Forms.MessageBox]::Show(
-            "Claudally could not update Claude's settings automatically.`r`n`r`nOpen the detailed connect window to see why?",
-            'Claudally', 'YesNo', 'Warning')
+            "Matrix3D Tally MCP could not update Claude's settings automatically.`r`n`r`nOpen the detailed connect window to see why?",
+            'Matrix3D Tally MCP', 'YesNo', 'Warning')
         if ($ans -eq 'Yes') { $miConnectClaude.PerformClick() }
         return
     }
     if ((Get-ClaudeDesktopProcesses).Count -eq 0) {
-        [System.Windows.Forms.MessageBox]::Show("Tally is set up for Claude. Open Claude and the Tally tools will be there.", 'Claudally', 'OK', 'Information') | Out-Null
+        [System.Windows.Forms.MessageBox]::Show("Tally is set up for Claude. Open Claude and the Tally tools will be there.", 'Matrix3D Tally MCP', 'OK', 'Information') | Out-Null
         return
     }
     $ans = [System.Windows.Forms.MessageBox]::Show(
         "Tally is set up for Claude. Claude has to restart to load it.`r`n`r`nRestart Claude now? Anything you have typed but not sent in Claude may be lost.",
-        'Claudally', 'YesNo', 'Question')
+        'Matrix3D Tally MCP', 'YesNo', 'Question')
     if ($ans -eq 'Yes') {
         if (-not (Restart-ClaudeDesktop)) {
-            [System.Windows.Forms.MessageBox]::Show("Claude was closed. Open it again from the Start Menu.", 'Claudally', 'OK', 'Information') | Out-Null
+            [System.Windows.Forms.MessageBox]::Show("Claude was closed. Open it again from the Start Menu.", 'Matrix3D Tally MCP', 'OK', 'Information') | Out-Null
         }
     } else {
-        [System.Windows.Forms.MessageBox]::Show("When you are ready: quit Claude from its icon near the clock (closing the window is not enough), then open it again.", 'Claudally', 'OK', 'Information') | Out-Null
+        [System.Windows.Forms.MessageBox]::Show("When you are ready: quit Claude from its icon near the clock (closing the window is not enough), then open it again.", 'Matrix3D Tally MCP', 'OK', 'Information') | Out-Null
     }
 }
 
@@ -497,49 +499,7 @@ function Dispose-StatusIcon {
 # worst a hostile response can do is show a wrong version number, and the download link below is
 # HARDCODED rather than taken from the response, so it cannot redirect anyone anywhere.
 #
-# Honesty note: this is an outbound network call from a product sold on "nothing leaves your
-# machine". It sends no data beyond the HTTP request itself, it is skipped entirely when
-# UPDATE_CHECK=false in .env, and it runs at most once a day.
-$Script:ReleasesPageUrl = 'https://github.com/JINA-CODE-SYSTEMS/tally-mcp-server/releases/latest'
-$Script:ReleasesApiUrl  = 'https://api.github.com/repos/JINA-CODE-SYSTEMS/tally-mcp-server/releases/latest'
-$Script:UpdateCheck     = @{ Shell = $null; Handle = $null; Manual = $false }
-
-# Where the last check is remembered, so restarting the tray does not re-hit the API. Under
-# LOCALAPPDATA because the install root is usually Program Files and not user-writable.
-function Get-UpdateStampPath {
-    $dir = Join-Path $env:LOCALAPPDATA 'Claudally'
-    if (-not (Test-Path -LiteralPath $dir)) {
-        try { New-Item -ItemType Directory -Path $dir -Force | Out-Null } catch { return $null }
-    }
-    return (Join-Path $dir 'update-check.json')
-}
-
-# -1 / 0 / 1, comparing dotted numeric versions. A prerelease suffix ("1.0.0-rc.1") is dropped
-# BEFORE comparison, so an rc never reads as newer than the release it precedes.
-function Compare-ProductVersion {
-    param([string]$A, [string]$B)
-    $norm = {
-        param($v)
-        $t = ([string]$v).Trim().TrimStart('v', 'V')
-        $dash = $t.IndexOf('-')
-        if ($dash -ge 0) { $t = $t.Substring(0, $dash) }
-        $parts = @($t -split '\.')
-        $nums = @()
-        foreach ($p in $parts) { if ($p -match '^\d+$') { $nums += [int]$p } else { $nums += 0 } }
-        while ($nums.Count -lt 3) { $nums += 0 }
-        return $nums
-    }
-    $x = & $norm $A
-    $y = & $norm $B
-    for ($i = 0; $i -lt 3; $i++) {
-        if ($x[$i] -gt $y[$i]) { return 1 }
-        if ($x[$i] -lt $y[$i]) { return -1 }
-    }
-    return 0
-}
-
-# The installed version, read rather than asserted (the dashboard header learned this lesson
-# already: it once claimed a version that had never existed).
+# The installed version, read from package.json. External GitHub update checks are removed.
 function Get-InstalledVersion {
     try {
         $pkg = Join-Path $InstallDir 'package.json'
@@ -550,134 +510,9 @@ function Get-InstalledVersion {
     return ''
 }
 
-function Test-UpdateCheckEnabled {
-    # Opt-OUT. Default on, because the alternative is the position this replaces: an install base
-    # that can only be reached by email.
-    # The Microsoft Store updates a Store install; pointing its users at the installer download
-    # would give them a second, unmanaged copy.
-    if ($Script:Packaged) { return $false }
-    try { return ((Read-EnvValue -EnvPath (Join-Path $StateDir '.env') -Key 'UPDATE_CHECK') -ne 'false') }
-    catch { return $true }
-}
-
-# Fires the HTTP call on a background runspace. It MUST NOT run on the UI thread: the status poll
-# ticks every few seconds on that thread, and a request to a host that blackholes packets would
-# freeze the tray for the whole timeout.
-function Start-UpdateCheck {
-    # -Manual: the user clicked "Check for updates". It skips the once-a-day window and reports the
-    # answer in a dialog whatever it is, including "you are up to date" and "could not check".
-    param([switch]$Manual)
-    if ($Manual) { $Script:UpdateCheck.Manual = $true }
-    if ($Script:UpdateCheck.Handle) { return }        # one in flight is enough; it will report
-    if (-not (Test-UpdateCheckEnabled)) {
-        if ($Manual) {
-            $Script:UpdateCheck.Manual = $false
-            $ans = [System.Windows.Forms.MessageBox]::Show(
-                "You have Claudally $(Get-InstalledVersion).`r`n`r`nUpdate checks are turned off on this PC (UPDATE_CHECK=false in the settings file), so Claudally did not look anything up.`r`n`r`nOpen the releases page in your browser to check yourself?",
-                'Check for updates', 'YesNo', 'Information')
-            if ($ans -eq 'Yes') { try { Start-Process $Script:ReleasesPageUrl | Out-Null } catch { } }
-        }
-        return
-    }
-
-    $stamp = Get-UpdateStampPath
-    if (-not $Manual -and $stamp -and (Test-Path -LiteralPath $stamp)) {
-        try {
-            $prev = Get-Content -LiteralPath $stamp -Raw | ConvertFrom-Json
-            # Serve the remembered answer and skip the call entirely inside the 24h window.
-            if ($prev.checkedAt -and ((Get-Date) - [datetime]$prev.checkedAt).TotalHours -lt 24) {
-                if ($prev.latest) { Set-UpdateState -Latest ([string]$prev.latest) }
-                return
-            }
-        } catch { }
-    }
-
-    try {
-        $ps = [PowerShell]::Create()
-        [void]$ps.AddScript({
-            param($url, $timeoutSec)
-            try {
-                # Some Windows builds still default to TLS 1.0, which api.github.com refuses.
-                [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
-                $r = Invoke-RestMethod -Uri $url -TimeoutSec $timeoutSec -ErrorAction Stop `
-                        -Headers @{ 'User-Agent' = 'Claudally-Tray'; 'Accept' = 'application/vnd.github+json' }
-                return [string]$r.tag_name
-            } catch {
-                # Offline, rate-limited, proxied, blocked. All the same answer: say nothing.
-                return ''
-            }
-        }).AddArgument($Script:ReleasesApiUrl).AddArgument($ProbeTimeoutSec + 7)
-        $Script:UpdateCheck.Shell  = $ps
-        $Script:UpdateCheck.Handle = $ps.BeginInvoke()
-    } catch {
-        $Script:UpdateCheck.Shell = $null; $Script:UpdateCheck.Handle = $null
-    }
-}
-
-# The answer to a manual check. The download link is the constant releases page, as everywhere else.
-function Show-UpdateCheckResult {
-    param([string]$Tag)
-    $installed = Get-InstalledVersion
-    if (-not $Tag) {
-        $ans = [System.Windows.Forms.MessageBox]::Show(
-            "You have Claudally $installed.`r`n`r`nCould not reach GitHub to check for a newer version (offline, or blocked by a firewall or proxy).`r`n`r`nOpen the releases page in your browser instead?",
-            'Check for updates', 'YesNo', 'Warning')
-        if ($ans -eq 'Yes') { try { Start-Process $Script:ReleasesPageUrl | Out-Null } catch { } }
-        return
-    }
-    $latest = $Tag.TrimStart('v', 'V')
-    if ($installed -and (Compare-ProductVersion -A $latest -B $installed) -gt 0) {
-        $ans = [System.Windows.Forms.MessageBox]::Show(
-            "Claudally $latest is available. You have $installed.`r`n`r`nDownload the installer and run it; your settings and companies are kept. Afterwards quit your AI app completely and reopen it.`r`n`r`nOpen the download page now?",
-            'Update available', 'YesNo', 'Information')
-        if ($ans -eq 'Yes') { try { Start-Process $Script:ReleasesPageUrl | Out-Null } catch { } }
-    } else {
-        [System.Windows.Forms.MessageBox]::Show("You have Claudally $installed, the latest release. Nothing to do.", 'Check for updates', 'OK', 'Information') | Out-Null
-    }
-}
-
-function Set-UpdateState {
-    param([string]$Latest)
-    if (-not $Latest) { return }
-    $installed = Get-InstalledVersion
-    $State.LatestVersion = $Latest.TrimStart('v', 'V')
-    if ($installed) {
-        $State.UpdateAvailable = ((Compare-ProductVersion -A $Latest -B $installed) -gt 0)
-    }
-}
-
-# Collected from the normal status tick. IsCompleted is a non-blocking check, so this costs nothing
-# on the ticks where the answer is not back yet.
-function Complete-UpdateCheck {
-    if (-not $Script:UpdateCheck.Handle) { return }
-    if (-not $Script:UpdateCheck.Handle.IsCompleted) { return }
-    $tag = ''
-    try {
-        $out = $Script:UpdateCheck.Shell.EndInvoke($Script:UpdateCheck.Handle)
-        if ($out) { $tag = [string]($out | Where-Object { $_ } | Select-Object -Last 1) }
-    } catch { }
-    finally {
-        try { $Script:UpdateCheck.Shell.Dispose() } catch { }
-        $Script:UpdateCheck.Shell = $null
-        $Script:UpdateCheck.Handle = $null
-    }
-    if ($Script:UpdateCheck.Manual) {
-        $Script:UpdateCheck.Manual = $false
-        Show-UpdateCheckResult -Tag $tag
-    }
-    if ($tag) {
-        Set-UpdateState -Latest $tag
-        # Only a SUCCESSFUL check is stamped. Stamping a failure would silence checks for 24h every
-        # time the machine happened to be offline when the tray started - which is most laptops.
-        try {
-            $stamp = Get-UpdateStampPath
-            if ($stamp) {
-                @{ checkedAt = (Get-Date).ToString('o'); latest = $tag } |
-                    ConvertTo-Json -Compress | Set-Content -LiteralPath $stamp -Encoding UTF8
-            }
-        } catch { }
-    }
-}
+function Test-UpdateCheckEnabled { return $false }
+function Start-UpdateCheck { param([switch]$Manual) }
+function Complete-UpdateCheck { }
 
 function Invoke-StatusPoll {
     $State.LastPoll = Get-Date
@@ -981,7 +816,7 @@ $miTallyState.Add_Click({
         if ($State.TallyIsRemote) {
             if ($State.TallyXmlOk -ne $true) {
                 [System.Windows.Forms.MessageBox]::Show(
-                    "Claudally is set to use the Tally on $($State.TallyHost), port $($State.TallyPort), and it is not answering.`r`n`r`nOn that computer: open Tally, switch its XML server on ($(Get-TallyXmlMenuPath -Port $State.TallyPort)), and make sure Windows Firewall lets this computer in on port $($State.TallyPort).`r`n`r`nIf Tally is on this computer after all, right-click the tray icon and choose 'Tally is on this computer'.",
+                    "Matrix3D Tally MCP is set to use the Tally on $($State.TallyHost), port $($State.TallyPort), and it is not answering.`r`n`r`nOn that computer: open Tally, switch its XML server on ($(Get-TallyXmlMenuPath -Port $State.TallyPort)), and make sure Windows Firewall lets this computer in on port $($State.TallyPort).`r`n`r`nIf Tally is on this computer after all, right-click the tray icon and choose 'Tally is on this computer'.",
                     'Tally is not reachable', 'OK', 'Warning') | Out-Null
             }
             return
@@ -1002,7 +837,7 @@ $miTallyState.Add_Click({
 Tally Prime is open, but your AI assistant cannot read from it yet:
 its XML server (the data connection) is switched off.
 
-Tally ships with it switched OFF. Claudally can switch it on for you -
+Tally ships with it switched OFF. Matrix3D Tally MCP can switch it on for you -
 Tally has to be closed for a moment while its settings file is changed.
 
 Or do it yourself, in Tally Prime:
@@ -1049,19 +884,6 @@ Either:
 $miUrlState = $menu.Items.Add('  Public URL: -')
 $miUrlState.Enabled = $false
 
-# Shown ONLY when there is actually a newer release (see Update-TrayUi). A permanently visible
-# "you are up to date" row is noise; a row that appears is information.
-$miUpdate = $menu.Items.Add('Update available')
-$miUpdate.Visible = $false
-$miUpdate.Font = New-Object System.Drawing.Font($menu.Font, [System.Drawing.FontStyle]::Bold)
-$miUpdate.Add_Click({
-    try {
-        # The URL is a constant in this script, never a value taken from the API response, so a
-        # hostile or spoofed response cannot send anyone to a download of its choosing.
-        Start-Process $Script:ReleasesPageUrl | Out-Null
-    } catch { }
-})
-
 # Only balloons that set $script:BalloonAction do anything when clicked ("Claude is not loading
 # Tally", "Connect Cursor to Tally?", "Tally's XML server is off"); the flag is cleared when any
 # balloon closes, so clicking a later, unrelated balloon never runs an action.
@@ -1083,10 +905,6 @@ $tray.Add_BalloonTipClicked({
 })
 $tray.Add_BalloonTipClosed({ $script:BalloonAction = '' })
 
-# Always there, unlike the row above: lets the user ask now instead of waiting for the daily check.
-$miCheckUpdates = $menu.Items.Add('Check for updates...')
-$miCheckUpdates.Add_Click({ try { Start-UpdateCheck -Manual } catch { } })
-
 [void]$menu.Items.Add('-')
 
 # Action items
@@ -1105,7 +923,7 @@ $miOpenLogs.Add_Click({
             }
         } catch { }
         if (Test-Path -LiteralPath $real) { Start-Process -FilePath 'explorer.exe' -ArgumentList "`"$real`"" }
-        else { [System.Windows.Forms.MessageBox]::Show("The settings folder was not found at $real", 'Claudally', 'OK', 'Warning') | Out-Null }
+        else { [System.Windows.Forms.MessageBox]::Show("The settings folder was not found at $real", 'Matrix3D Tally MCP', 'OK', 'Warning') | Out-Null }
         return
     }
     $logsDir = Join-Path $StateDir 'logs'
@@ -1302,7 +1120,7 @@ $miLaunchTally.Add_Click({ try { Start-TallyFromTray } catch { [System.Windows.F
 # Switch on Tally's XML server by editing tally.ini (#33). Only while Tally is closed; offers to close
 # it gracefully first. Hidden while Tally is on another computer.
 $miEnableXml = $menu.Items.Add("Switch on Tally's XML server...")
-$miEnableXml.Add_Click({ try { Invoke-EnableTallyXmlServer } catch { [System.Windows.Forms.MessageBox]::Show("Switching on the XML server failed: $_", 'Claudally', 'OK', 'Error') | Out-Null } })
+$miEnableXml.Add_Click({ try { Invoke-EnableTallyXmlServer } catch { [System.Windows.Forms.MessageBox]::Show("Switching on the XML server failed: $_", 'Matrix3D Tally MCP', 'OK', 'Error') | Out-Null } })
 
 # Every running copy of Tally, each with a Close button (#34). Shown only while more than one is open.
 $miTallyCopies = $menu.Items.Add('Copies of Tally open...')
@@ -1311,12 +1129,12 @@ $miTallyCopies.Add_Click({ try { Show-TallyCopiesDialog } catch { } })
 
 # Tally on another computer (#37): test and save TALLY_HOST / TALLY_PORT, and the way back.
 $miRemoteTally = $menu.Items.Add('Tally is on another computer...')
-$miRemoteTally.Add_Click({ try { Show-RemoteTallyDialog } catch { [System.Windows.Forms.MessageBox]::Show("Failed: $_", 'Claudally', 'OK', 'Error') | Out-Null } })
+$miRemoteTally.Add_Click({ try { Show-RemoteTallyDialog } catch { [System.Windows.Forms.MessageBox]::Show("Failed: $_", 'Matrix3D Tally MCP', 'OK', 'Error') | Out-Null } })
 $miLocalTally = $menu.Items.Add('Tally is on this computer')
 $miLocalTally.Visible = $false
 $miLocalTally.Add_Click({
     try {
-        $ans = [System.Windows.Forms.MessageBox]::Show("Use the Tally on this computer again, instead of the one on $($State.TallyHost)?", 'Claudally', 'YesNo', 'Question')
+        $ans = [System.Windows.Forms.MessageBox]::Show("Use the Tally on this computer again, instead of the one on $($State.TallyHost)?", 'Matrix3D Tally MCP', 'YesNo', 'Question')
         if ($ans -eq 'Yes') { Set-TallyOnThisComputer }
     } catch { }
 })
@@ -1400,7 +1218,7 @@ $miConnectClaude = $menu.Items.Add('Connect your AI assistant to Tally')
 $miConnectClaude.Add_Click({
     $script = Join-Path $InstallDir 'scripts\installer\connect-client.ps1'
     if (-not (Test-Path -LiteralPath $script)) {
-        [System.Windows.Forms.MessageBox]::Show("Connect script not found at: $script", 'Claudally', 'OK', 'Warning') | Out-Null
+        [System.Windows.Forms.MessageBox]::Show("Connect script not found at: $script", 'Matrix3D Tally MCP', 'OK', 'Warning') | Out-Null
         return
     }
     $connectArgs = "-ExecutionPolicy Bypass -NoProfile -NoExit -File `"$script`" -InstallDir `"$InstallDir`""
@@ -1421,7 +1239,7 @@ $miConnectionDetails = $menu.Items.Add('Connection details for other AI apps...'
 $miConnectionDetails.Add_Click({
     $script = Join-Path $InstallDir 'scripts\installer\connection-details.ps1'
     if (-not (Test-Path -LiteralPath $script)) {
-        [System.Windows.Forms.MessageBox]::Show("Connection details script not found at: $script", 'Claudally', 'OK', 'Warning') | Out-Null
+        [System.Windows.Forms.MessageBox]::Show("Connection details script not found at: $script", 'Matrix3D Tally MCP', 'OK', 'Warning') | Out-Null
         return
     }
     $detailsArgs = "-ExecutionPolicy Bypass -NoProfile -NoExit -File `"$script`" -InstallDir `"$InstallDir`""
@@ -1607,7 +1425,7 @@ function Show-Dashboard {
     }
 
     $form = New-Object System.Windows.Forms.Form
-    $form.Text          = 'Claudally - Dashboard'
+    $form.Text          = 'Matrix3D Tally MCP - Dashboard'
     $form.Size          = New-Object System.Drawing.Size 660, 720
     $form.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
     $form.MinimumSize   = New-Object System.Drawing.Size 580, 640
@@ -1662,7 +1480,7 @@ function Show-Dashboard {
     } catch { }
 
     $lblProduct = New-Object System.Windows.Forms.Label
-    $lblProduct.Text      = 'Claudally'
+    $lblProduct.Text      = 'Matrix3D Tally MCP'
     $lblProduct.Font      = New-Object System.Drawing.Font 'Segoe UI Semibold', 18
     $lblProduct.ForeColor = [System.Drawing.Color]::FromArgb(31, 41, 55)
     $lblProduct.BackColor = [System.Drawing.Color]::Transparent
@@ -1671,7 +1489,7 @@ function Show-Dashboard {
     $header.Controls.Add($lblProduct)
 
     $lblPublisher = New-Object System.Windows.Forms.Label
-    $lblPublisher.Text      = 'by JINA CODE SYSTEMS LLP'
+    $lblPublisher.Text      = 'Based on Jina Code Systems LLP project (AGPL-3.0)'
     $lblPublisher.Font      = New-Object System.Drawing.Font 'Segoe UI', 9
     $lblPublisher.ForeColor = [System.Drawing.Color]::FromArgb(107, 114, 128)
     $lblPublisher.BackColor = [System.Drawing.Color]::Transparent
@@ -2181,13 +1999,6 @@ function Update-TrayUi {
         $miAgentState.Text = "  Agent:    task not registered"
     }
 
-    if ($State.UpdateAvailable -and $State.LatestVersion) {
-        $miUpdate.Text = "Update available: $($State.LatestVersion)  -  click to download"
-        $miUpdate.Visible = $true
-    } else {
-        $miUpdate.Visible = $false
-    }
-
     # The status row is the only place a non-technical user will look, so make it the thing that
     # explains itself when it is unhappy. Enabled only while there is something to explain or fix:
     # closed -> start it, XML server off -> switch it on, several copies -> pick which to close,
@@ -2322,7 +2133,6 @@ $timer.Add_Tick({
     try { Invoke-InstallMovedCheck } catch { }
     if ($script:TrayHandingOver) { return }
     Invoke-StatusPoll
-    Complete-UpdateCheck
     Update-TrayUi
     Update-DashboardUi
     # At most every few minutes: offer to connect Cursor / Windsurf / LM Studio installed after us (#39).
@@ -2358,18 +2168,6 @@ $showDashTimer.Add_Tick({
     try { if ($script:ShowDashboardSignal.WaitOne(0)) { Show-Dashboard } } catch {}
 })
 $showDashTimer.Start()
-
-# First check 20s after launch: late enough that the tray is already usable and a laptop resuming
-# from sleep has probably found its network. Then every 6 hours, because a tray left running for
-# weeks used to check exactly once and never hear of a later release. The 24h stamp still keeps the
-# actual network call to about once a day.
-$updateTimer = New-Object System.Windows.Forms.Timer
-$updateTimer.Interval = 20000
-$updateTimer.Add_Tick({
-    $updateTimer.Interval = 6 * 60 * 60 * 1000
-    try { Start-UpdateCheck } catch { }
-}.GetNewClosure())
-$updateTimer.Start()
 
 # Launched via the Open Dashboard shortcut while no tray was running yet -> THIS process is now the
 # singleton tray, so open the dashboard immediately. (When a tray is already running, that launch

@@ -1,6 +1,6 @@
-# Software Requirements Specification (SRS): Tally MCP
+# Software Requirements Specification (SRS): Matrix3D Tally MCP
 
-**System Name:** Tally MCP (TallyPrime Model Context Protocol Server & Copilot Studio Integration)  
+**System Name:** Matrix3D Tally MCP (TallyPrime Model Context Protocol Server & Copilot Studio Integration)  
 **Document Version:** 1.0  
 **Date:** 2026-12-15  
 **Scope:** End-to-End Architecture, Security, Authentication, Reporting, M365 Delivery, Hosting, and Execution Plan  
@@ -104,7 +104,7 @@ sequenceDiagram
 | **Excel Generation** | Built-in OOXML Writer (`src/xlsx-writer.mts`) + Node `zlib` | Zero external XLSX dependencies | Builds styled multi-tab `.xlsx` workbooks, Indian number format (`#,##,##0.00`), frozen panes, auto-filters, Excel formulas + cached values, OWASP formula-injection sanitization |
 | **In-Memory Store** | `ReportStore` (`src/reports/store.mts`) | Bounded RAM cache | Default 15-min TTL (`900000 ms`), max 50 files, max 50 MB LRU cache |
 | **Analytics (Pilot Only)** | `@duckdb/node-api` | `^1.4.1-r.4` | Caches table tool results (`trial-balance`, `gstr1-summary`, etc.) for `export-table-to-excel`. Arbitrary SQL tool (`query-database`) is excluded in target production profile |
-| **Identity Provider** | Microsoft Entra ID `[IMPLEMENTED - PHASE 1 LOCAL]` / Azure App Registration `[PLANNED - TARGET]` | OAuth 2.0 v2.0 / OIDC + JWKS (`RS256` via Node `crypto`) | Replaces pilot shared-password OAuth (`/authorize`, `/token`, `/register`) when `AUTH_MODE=entra-jwt`; live Entra tenant E2E `UNVERIFIED` |
+| **Identity Provider & Outbound Hygiene** | Microsoft Entra ID `[IMPLEMENTED - PHASE 1 LOCAL]` / Azure App Registration `[PLANNED - TARGET]` | OAuth 2.0 v2.0 / OIDC + JWKS (`RS256` via Node `crypto`) | Replaces shared-password OAuth under `AUTH_MODE=entra-jwt`; external upstream icon/site metadata (`claudally.jinacode.systems`) and GitHub release polling (`api.github.com`) removed and enforced by `outbound-network-guard.test.mts` |
 | **Reverse Proxy & Hosting** | Caddy + Windows Server 2022 + NSSM / WinSW `[PLANNED - TARGET]` | Native Windows Services | Public TLS termination (`:443`) + process supervision under least-privilege Windows service account (no Docker Desktop) |
 | **Client & M365 Channel** | Microsoft Copilot Studio + Power Automate Agent Flows + Microsoft Teams | Streamable HTTP + Adaptive Cards v1.5 | Conversational interface, end-user SSO, SharePoint/OneDrive upload, and Graph/OneDrive PDF export |
 

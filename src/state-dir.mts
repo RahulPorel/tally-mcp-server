@@ -18,11 +18,11 @@ export function installRoot(): string {
 }
 
 /**
- * The folder this install writes to. `CLAUDALLY_STATE_DIR` when it is set to an absolute path,
- * otherwise `fallback` (the install folder). A relative value is ignored rather than resolved
- * against the working directory, which the MCP client chooses and we do not control.
+ * The folder this install writes to. `TALLY_MCP_STATE_DIR` (or legacy `CLAUDALLY_STATE_DIR`) when
+ * set to an absolute path, otherwise `fallback` (the install folder). A relative value is ignored
+ * rather than resolved against the working directory, which the MCP client chooses and we do not control.
  */
 export function stateRoot(env: NodeJS.ProcessEnv = process.env, fallback: string = installRoot(), p: Pick<typeof path, 'isAbsolute' | 'resolve'> = path): string {
-  const dir = (env.CLAUDALLY_STATE_DIR ?? '').trim();
+  const dir = ((env.TALLY_MCP_STATE_DIR ?? '').trim() || (env.CLAUDALLY_STATE_DIR ?? '').trim());
   return dir !== '' && p.isAbsolute(dir) ? p.resolve(dir) : fallback;
 }

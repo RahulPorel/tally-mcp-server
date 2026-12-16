@@ -17,11 +17,11 @@ test('client names become stable, file-safe slugs', () => {
   assert.equal(sightingSlug(undefined), 'unknown');
 });
 
-test('a sighting lands under LOCALAPPDATA\\Claudally\\clients and is replaced on the next start', () => {
+test('a sighting lands under LOCALAPPDATA\\Matrix3DTallyMCP\\clients and is replaced on the next start', () => {
   const local = fs.mkdtempSync(path.join(os.tmpdir(), 'sighting-'));
   const env = { LOCALAPPDATA: local };
   const first = recordSighting({ name: 'claude-ai', version: '1.0' }, { env, now: new Date('2026-11-23T10:00:00Z') });
-  assert.equal(first, path.join(local, 'Claudally', 'clients', 'claude-ai.json'));
+  assert.equal(first, path.join(local, 'Matrix3DTallyMCP', 'clients', 'claude-ai.json'));
   recordSighting({ name: 'claude-ai', version: '1.1' }, { env, now: new Date('2026-11-23T11:00:00Z') });
   const data = JSON.parse(fs.readFileSync(first!, 'utf-8'));
   assert.equal(data.client, 'claude-ai');
@@ -35,6 +35,7 @@ test('no LOCALAPPDATA, opted out, or an unwritable folder: skipped silently, nev
   assert.equal(sightingDir({}), undefined);
   assert.equal(recordSighting({ name: 'x' }, { env: {} }), undefined);
   const local = fs.mkdtempSync(path.join(os.tmpdir(), 'sighting-'));
+  assert.equal(recordSighting({ name: 'x' }, { env: { LOCALAPPDATA: local, TALLY_MCP_NO_SIGHTING: '1' } }), undefined);
   assert.equal(recordSighting({ name: 'x' }, { env: { LOCALAPPDATA: local, CLAUDALLY_NO_SIGHTING: '1' } }), undefined);
   const blocker = path.join(local, 'file');
   fs.writeFileSync(blocker, '');

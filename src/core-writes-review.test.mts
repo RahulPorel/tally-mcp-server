@@ -133,7 +133,7 @@ test('busyWriteResult: BUSY with retryAfterSec and the holder; null for any othe
 const VOUCHER_BLOCK = '<VOUCHER REMOTEID="r-555" VCHKEY="k-555" VCHTYPE="Receipt" ACTION="Create"><DATE>20260703</DATE><VOUCHERTYPENAME>Receipt</VOUCHERTYPENAME><VOUCHERNUMBER>7</VOUCHERNUMBER><MASTERID>555</MASTERID><ALLLEDGERENTRIES.LIST><LEDGERNAME>Cash</LEDGERNAME><AMOUNT>-100</AMOUNT></ALLLEDGERENTRIES.LIST><ALLLEDGERENTRIES.LIST><LEDGERNAME>Sales</LEDGERNAME><AMOUNT>100</AMOUNT></ALLLEDGERENTRIES.LIST></VOUCHER>';
 const voucherLookup = (xml: string): string | undefined => {
   if (xml.includes('FldMasterId')) return '<DATA><ROW><F01>555</F01><F02>2026-07-03</F02><F03>7</F03><F04>Receipt</F04><F07>100</F07><F08>No</F08></ROW></DATA>';
-  if (xml.includes('ClaudallyVchDel')) return `<ENVELOPE><BODY><DATA><COLLECTION>${VOUCHER_BLOCK}</COLLECTION></DATA></BODY></ENVELOPE>`;
+  if (xml.includes('Matrix3dTallyVchDel')) return `<ENVELOPE><BODY><DATA><COLLECTION>${VOUCHER_BLOCK}</COLLECTION></DATA></BODY></ENVELOPE>`;
   return undefined;
 };
 

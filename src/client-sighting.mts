@@ -36,7 +36,7 @@ export function sightingSlug(clientName: string | undefined): string {
  */
 export function sightingDir(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const local = env.LOCALAPPDATA;
-  return local ? path.join(local, 'Claudally', 'clients') : undefined;
+  return local ? path.join(local, 'Matrix3DTallyMCP', 'clients') : undefined;
 }
 
 export function buildSighting(client: { name?: string; version?: string } | undefined, now: Date = new Date()): Sighting {
@@ -56,7 +56,8 @@ export function recordSighting(
   opts: { env?: NodeJS.ProcessEnv; now?: Date } = {}
 ): string | undefined {
   try {
-    if ((opts.env ?? process.env).CLAUDALLY_NO_SIGHTING === '1') return undefined;
+    const rawEnv = opts.env ?? process.env;
+    if (rawEnv.TALLY_MCP_NO_SIGHTING === '1' || rawEnv.CLAUDALLY_NO_SIGHTING === '1') return undefined;
     const dir = sightingDir(opts.env);
     if (!dir) return undefined;
     fs.mkdirSync(dir, { recursive: true });

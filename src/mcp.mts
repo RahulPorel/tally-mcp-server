@@ -13,7 +13,6 @@ import { buildVoucherXml, buildCancelVoucherXml, buildDeleteVoucherXml, buildAlt
 import { MASTER_TAGS, MASTER_COLLECTION_TYPES, planMasterNameRepairs, buildRenameMasterXml, verifyRename, buildMasterNamesCollectionXml, parseMasterNamesFromCollection } from './master.mjs';
 import type { ModelPushResponse } from './models.mjs';
 import { FEEDING_INSTRUCTIONS_LINE, registerFeedingGuide } from './feeding-guide.mjs';
-import { registerUpdateCheck } from './update-check.mjs';
 import { EXCEL_REPORTING_INSTRUCTIONS, registerExcelReportTools } from './reports/mcp-tools.mjs';
 import type { ReportDownloadAuthMode, ReportStore } from './reports/store.mjs';
 import { makeIdempotencyStore, type IdempotencyStore } from './idempotency.mjs';
@@ -57,8 +56,8 @@ const TRUSTED_EXE_ROOTS_AT_STARTUP = process.env.TALLY_ALLOWED_EXE_ROOTS;
 // tree, so the whole subtree is excluded from the allowlist.
 const MCP_INSTALL_ROOT = path.resolve(import.meta.dirname, '..');
 
-// Where this install WRITES: the install folder, or the per-user folder a Store (MSIX) install's
-// launcher names in CLAUDALLY_STATE_DIR, since that install's own folder is read-only (#53).
+// Where this install WRITES: the install folder, or the folder named in TALLY_MCP_STATE_DIR
+// (with legacy CLAUDALLY_STATE_DIR fallback).
 // Captured before the .env load for the same reason as the allowlist above: .env lives in this
 // folder, so it must not be able to move it.
 const STATE_ROOT = stateRoot();
@@ -312,7 +311,7 @@ export function describeTallyUnreachable(
   if (/not running/i.test(instance.reason)) {
     return {
       message: 'Tally Prime is not open.',
-      remedy: `Start Tally Prime and open your company, then try again — the Claudally icon in the Windows taskbar tray has a "Start Tally" option that does it in one click. If this is the first time: ${TALLY_CONNECTIVITY_STEPS}`
+      remedy: `Start Tally Prime and open your company, then try again — the Matrix3D Tally MCP tray icon (if running) has a "Start Tally" option that does it in one click. If this is the first time: ${TALLY_CONNECTIVITY_STEPS}`
     };
   }
   // Several instances, or something else holding the port — resolveTallyInstance already wrote a
@@ -2550,7 +2549,7 @@ function voucherCollectionRequest(id: string, filterFormula: string, tallyDate?:
 async function fetchVoucherKeys(voucherType: string, voucherNumber: string, isoDate: string, company?: string): Promise<{ remoteId?: string; vchKey?: string } | { error: string }> {
   const tallyDate = (isoDate || '').replace(/-/g, '');
   if (!tallyDate) return { error: 'Missing voucher date for the key export.' };
-  const req = voucherCollectionRequest('ClaudallyVchKeys', `$Date = $$Date:"${tallyDate}"`, tallyDate, company);
+  const req = voucherCollectionRequest('Matrix3dTallyVchKeys', `$Date = $$Date:"${tallyDate}"`, tallyDate, company);
   let resp: string | undefined;
   try { resp = await postTallyXML(req); } catch { return { error: 'Voucher collection request to Tally failed.' }; }
   if (!resp) return { error: 'Empty voucher collection response from Tally.' };
@@ -2591,7 +2590,7 @@ async function fetchVoucherExportBlock(masterId: string, voucherType: string, vo
   const NATIVE = ['Date', 'EffectiveDate', 'VoucherTypeName', 'VoucherNumber', 'Reference', 'ReferenceDate',
     'Narration', 'PartyLedgerName', 'MasterId', 'IsCancelled', 'AllLedgerEntries', 'LedgerEntries',
     'AllInventoryEntries'].map(m => `<NATIVEMETHOD>${m}</NATIVEMETHOD>`).join('');
-  const collReq = `<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>ClaudallyVchDel</ID></HEADER><BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT><SVFROMDATE>${tallyDate}</SVFROMDATE><SVTODATE>${tallyDate}</SVTODATE>${svCompany}</STATICVARIABLES><TDL><TDLMESSAGE><COLLECTION NAME="ClaudallyVchDel" ISINITIALIZE="Yes"><TYPE>Voucher</TYPE><FILTER>ClaudallyMidF</FILTER>${NATIVE}</COLLECTION><SYSTEM TYPE="Formulae" NAME="ClaudallyMidF">$MasterId = ${reEsc(masterId)}</SYSTEM></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>`;
+  const collReq = `<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>Matrix3dTallyVchDel</ID></HEADER><BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT><SVFROMDATE>${tallyDate}</SVFROMDATE><SVTODATE>${tallyDate}</SVTODATE>${svCompany}</STATICVARIABLES><TDL><TDLMESSAGE><COLLECTION NAME="Matrix3dTallyVchDel" ISINITIALIZE="Yes"><TYPE>Voucher</TYPE><FILTER>Matrix3dTallyMidF</FILTER>${NATIVE}</COLLECTION><SYSTEM TYPE="Formulae" NAME="Matrix3dTallyMidF">$MasterId = ${reEsc(masterId)}</SYSTEM></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>`;
   try {
     const r = await postTallyXML(collReq);
     const b = grabVoucherBlocks(r).find(hasRemote);
@@ -2601,7 +2600,7 @@ async function fetchVoucherExportBlock(masterId: string, voucherType: string, vo
   // 2) Same-date collection, matched on the <MASTERID> child. This replaces a Day Book export, which
   // returns a single fixed voucher on these builds and so could never match anything — see
   // voucherCollectionRequest.
-  const dbReq = voucherCollectionRequest('ClaudallyVchDay', `$Date = $$Date:"${tallyDate}"`, tallyDate, company);
+  const dbReq = voucherCollectionRequest('Matrix3dTallyVchDay', `$Date = $$Date:"${tallyDate}"`, tallyDate, company);
   let db: string | undefined;
   try { db = await postTallyXML(dbReq); } catch { return { error: 'Voucher export request to Tally failed.' }; }
   const all = grabVoucherBlocks(db || '');
@@ -3666,7 +3665,7 @@ async function executeVoucherOnce(
   return { content: [{ type: 'text', text: toolJson(result) }] };
 }
 
-// File-backed idempotency store singleton (lives in TALLY_DATA_PATH when set, else the state folder: next to dist/, or CLAUDALLY_STATE_DIR).
+// File-backed idempotency store singleton (lives in TALLY_DATA_PATH when set, else STATE_ROOT).
 // One file per key under <dir>/.tally-mcp-idempotency/ (#27); the old single .json is migrated on first use.
 let _idempotencyStore: IdempotencyStore | null = null;
 function getIdempotencyStore(): IdempotencyStore {
@@ -4077,19 +4076,12 @@ export async function registerMcpServer(options?: RegisterMcpServerOptions): Pro
     return pol ? pol.filterAllowedCompanies(prin, names) : names;
   };
   const mcpServer = new McpServer({
-    name: 'Claudally',
-    title: 'Claudally',
+    name: 'matrix3d-tally-mcp',
+    title: 'Matrix3D Tally MCP',
     // getServerVersion() reads package.json, which the release build verifies against the git tag.
     // This was hardcoded to '1.0.0', so every MCP client saw a version unrelated to what shipped.
     version: getServerVersion(),
-    description: 'Drive Tally Prime with an AI assistant — query reports, manage masters, post vouchers, and analyse GST.',
-    websiteUrl: 'https://claudally.jinacode.systems',
-    // Tell the client which logo to show (MCP icons). Hosted on the public landing site so any
-    // MCP client can fetch it; the plain placeholder tile in some connector UIs is the fallback
-    // shown when a server advertises no icon.
-    icons: [
-      { src: 'https://claudally.jinacode.systems/claudally-logo.png', mimeType: 'image/png', sizes: ['256x256'] }
-    ]
+    description: 'Drive Tally Prime with an AI assistant — query financial reports, masters, GST, and Excel workbooks.'
   }, {
     instructions: `${TALLY_MCP_INSTRUCTIONS}\n\n${FEEDING_INSTRUCTIONS_LINE}\n\n${EXCEL_REPORTING_INSTRUCTIONS}`
   });
@@ -4230,7 +4222,6 @@ export async function registerMcpServer(options?: RegisterMcpServerOptions): Pro
   if (serverProfile === 'full') {
     // The data-entry method, for every client: two prompts and a read-only tool. See feeding-guide.mts.
     registerFeedingGuide(mcpServer, (toolName, durationMs) => auditLog(toolName, {}, 'success', durationMs));
-    registerUpdateCheck(mcpServer, getServerVersion, (toolName, durationMs) => auditLog(toolName, {}, 'success', durationMs));
   }
   registerExcelReportTools(mcpServer, {
     pull,

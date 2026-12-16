@@ -851,7 +851,10 @@ test('connectionDetails: a remote install gives the /mcp URL; no address means n
 
 test('CLI: show prints the details from the install .env, writes nothing, and needs no target', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tally-show-'));
-  const run = (args: string[]) => spawnSync(process.execPath, [CLI, 'show', '--install-root', root, '--node', NODE, ...args], { encoding: 'utf-8' });
+  const cleanEnv = { ...process.env };
+  delete cleanEnv.TALLY_MCP_STATE_DIR;
+  delete cleanEnv.CLAUDALLY_STATE_DIR;
+  const run = (args: string[]) => spawnSync(process.execPath, [CLI, 'show', '--install-root', root, '--node', NODE, ...args], { encoding: 'utf-8', env: cleanEnv });
 
   // No .env at all: still prints the stdio half.
   let r = run(['--json']);
@@ -867,7 +870,7 @@ test('CLI: show prints the details from the install .env, writes nothing, and ne
 
   r = run([]);
   assert.equal(r.status, 0);
-  assert.match(r.stdout, /^Claudally connection details/);
+  assert.match(r.stdout, /^Matrix3D Tally MCP connection details/);
   assert.match(r.stdout, /URL       : https:\/\/books\.example\.com\/mcp/);
 
   fs.writeFileSync(path.join(root, '.env'), 'DEPLOYMENT_MODE=local\nMCP_DOMAIN=http://localhost:3000\n');

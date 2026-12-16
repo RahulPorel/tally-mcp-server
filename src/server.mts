@@ -121,10 +121,9 @@ const { app } = createHttpApp({
 // Bind to 127.0.0.1 — use reverse proxy for external access
 const bindHost = process.env.BIND_HOST || '127.0.0.1';
 const httpServer = app.listen(mcpPort, bindHost, () => {
-  // Required attribution under AGPL-3.0 § 7(b) (see NOTICE file). Forks must keep this banner;
-  // see scripts/check-attribution.* for the regression check.
-  console.log('Claudally (Tally Prime MCP Server)  -  A Jina Code Systems LLP project');
-  console.log('Copyright (c) 2026 Jina Code Systems LLP. Licensed under AGPL-3.0-or-later.');
+  // Required attribution under AGPL-3.0 § 7(b) (see NOTICE file) alongside Matrix3D modification notice (§ 5(a)).
+  console.log('Matrix3D Tally MCP  -  Modified work based on Tally Prime MCP Server');
+  console.log('A Jina Code Systems LLP project. Copyright (c) 2026 Jina Code Systems LLP. Licensed under AGPL-3.0-or-later.');
   console.log(`MCP Server started on ${bindHost}:${mcpPort}`);
 });
 
