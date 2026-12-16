@@ -14,6 +14,7 @@ scripts/TallyUI.dll
 deploy-diagnostics.txt
 installer-staging/
 dist-installer/
+dist-release/
 # Claude Desktop extension, built from mcpb/ by scripts/build-mcpb.mjs.
 dist-mcpb/
 msix-staging/

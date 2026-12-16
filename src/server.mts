@@ -5,16 +5,13 @@ import { createHttpApp } from './http-app.mjs';
 import { parseAuthMode, parseMcpProfile, type CompanyAuthorizer } from './auth/context.mjs';
 import { EntraJwtVerifier } from './auth/entra.mjs';
 import { loadAccessPolicyFile } from './auth/policy.mjs';
+import { stateRoot } from './state-dir.mjs';
 import { parseIntEnv } from './utility.mjs';
 
-// Load .env from the install directory by ABSOLUTE path (next to dist/), independent of the process
-// working directory. mcp.mts already runs dotenv.config() but resolves it against process.cwd();
-// under NSSM the service cwd normally equals AppDirectory, but if NSSM's cwd or AppEnvironmentExtra
-// handoff is ever wrong (issue #23), a cwd-relative load silently misses PASSWORD and the server
-// exits(1) into an NSSM respawn loop with no port bound. Anchoring to __dirname/../.env makes the
-// service read exactly the same file the "works when run manually" invocation does. override:true
-// mirrors mcp.mts so a mangled NSSM-provided value never wins over the on-disk .env.
-dotenv.config({ path: path.join(import.meta.dirname, '../.env'), override: true, quiet: true });
+// Load .env from STATE_ROOT (TALLY_MCP_STATE_DIR / CLAUDALLY_STATE_DIR, defaulting to the install
+// root next to dist/) by ABSOLUTE path, independent of cwd.
+const STATE_ROOT = stateRoot();
+dotenv.config({ path: path.join(STATE_ROOT, '.env'), override: true, quiet: true });
 
 const mcpPort = parseIntEnv(process.env.PORT, 3000);
 const mcpDomain = process.env.MCP_DOMAIN || 'http://localhost:3000';
@@ -22,7 +19,7 @@ const __dirname = import.meta.dirname;
 
 // Cleanup old rotated log files on startup — keep only the 10 most recent
 try {
-  const logsDir = path.join(__dirname, '../logs');
+  const logsDir = path.join(STATE_ROOT, 'logs');
   if (fs.existsSync(logsDir)) {
     const logFiles = fs.readdirSync(logsDir)
       .filter(f => /^service-\d{8}T\d{6}\.\d+\.log$/.test(f))
@@ -81,7 +78,7 @@ if (authMode === 'entra-jwt') {
   }
 } else {
   if (!authPassword) {
-    const envPath = path.join(import.meta.dirname, '../.env');
+    const envPath = path.join(STATE_ROOT, '.env');
     console.error(`[security] FATAL: PASSWORD is not set. Expected it in ${envPath} (or the service environment). ` +
       `The server cannot start without it. If running as the TallyMCP service, re-run the setup wizard to rewrite .env.`);
     process.exit(1);
@@ -106,7 +103,7 @@ const { app } = createHttpApp({
   accessPolicy,
   adminSecret: process.env.ADMIN_SECRET || '',
   mcpDomain,
-  stateDir: path.join(__dirname, '..'),
+  stateDir: STATE_ROOT,
   corsOrigins: process.env.CORS_ORIGINS,
   requireAdminSecretForRegistration: /^(1|true)$/i.test((process.env.REQUIRE_ADMIN_SECRET_FOR_REGISTRATION || '').trim()),
   redirectSchemes: process.env.OAUTH_REDIRECT_SCHEMES,

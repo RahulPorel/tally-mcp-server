@@ -701,7 +701,10 @@ app.get('/authorize', async (req, res) => {
   // more importantly, where the sign-in will be sent. Both are HTML-escaped into text positions.
   let page: string;
   try {
-    page = fs.readFileSync(path.join(__dirname, 'authorize.html'), 'utf-8');
+    const stateAuthHtml = path.join(__dirname, 'authorize.html');
+    const bundledAuthHtml = path.resolve(import.meta.dirname, '..', 'authorize.html');
+    const authHtmlPath = fs.existsSync(stateAuthHtml) ? stateAuthHtml : bundledAuthHtml;
+    page = fs.readFileSync(authHtmlPath, 'utf-8');
   } catch {
     return res.status(500).json({ error: 'server_error', error_description: 'Authorization page is unavailable' });
   }

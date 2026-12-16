@@ -1,0 +1,49 @@
+# Hardened Caddy reverse-proxy configuration for Matrix3D Tally MCP.
+# Copy to C:\Tools\caddy\Caddyfile on the Windows Server VM and replace the domain below.
+# Keep ports 3000 and 9000 blocked in Azure NSG and Windows Firewall.
+
+{
+	# Keep Caddy's admin endpoint off the network (default 127.0.0.1:2019, or disable completely).
+	admin off
+}
+
+tally.rahulporel.com {
+	# Block status and unrelated root paths at the edge.
+	@blocked {
+		path / /status /status/*
+	}
+	respond @blocked 404
+
+	# Primary MCP & Entra metadata allowlisted routes (active in all modes).
+	@mcp_routes {
+		path /mcp /mcp/* /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/mcp /reports/*
+	}
+	handle @mcp_routes {
+		reverse_proxy 127.0.0.1:3000 {
+			# Flush immediately so Streamable HTTP Server-Sent Events do not buffer.
+			flush_interval -1
+			header_up Host {host}
+			header_up X-Forwarded-For {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+
+	# TEMPORARY PRE-ENTRA SMOKE TEST ONLY:
+	# Uncomment the block below ONLY if doing a brief sandbox password test before switching
+	# AUTH_MODE=entra-jwt. Delete or re-comment this block before enabling Entra ID!
+	# @pilot_oauth {
+	# 	path /.well-known/oauth-authorization-server /register /authorize /token /reports/auth
+	# }
+	# handle @pilot_oauth {
+	# 	reverse_proxy 127.0.0.1:3000 {
+	# 		header_up Host {host}
+	# 		header_up X-Forwarded-For {remote_host}
+	# 		header_up X-Forwarded-Proto {scheme}
+	# 	}
+	# }
+
+	# Reject everything else cleanly.
+	handle {
+		respond 404
+	}
+}
