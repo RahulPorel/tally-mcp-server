@@ -1,6 +1,8 @@
 // Bounded, expiring in-memory store for generated Excel workbooks + signed token/cookie helpers.
 
 import crypto from 'node:crypto';
+import { buildWorkbookPdf } from '../pdf-writer.mjs';
+import type { SheetSpec } from '../xlsx-writer.mjs';
 import type { ReportType } from './types.mjs';
 
 export interface StoredReport {
@@ -13,6 +15,9 @@ export interface StoredReport {
   tenantId?: string;
   buffer: Buffer;
   sizeBytes: number;
+  sheetSpecs?: SheetSpec[];
+  pdfBuffer?: Buffer;
+  pdfSizeBytes?: number;
   createdAt: number;
   expiresAt: number;
 }
@@ -79,7 +84,7 @@ export class ReportStore {
     for (const [id, entry] of this.items) {
       if (entry.expiresAt <= t) {
         this.items.delete(id);
-        this.totalBytes -= entry.sizeBytes;
+        this.totalBytes -= entry.sizeBytes + (entry.pdfSizeBytes ?? 0);
         removed++;
       }
     }
@@ -95,6 +100,7 @@ export class ReportStore {
     ownerOid?: string;
     tenantId?: string;
     buffer: Buffer;
+    sheetSpecs?: SheetSpec[];
   }): StoredReport {
     this.pruneExpired();
     const sizeBytes = input.buffer.length;
@@ -107,7 +113,7 @@ export class ReportStore {
       if (!oldestKey) break;
       const victim = this.items.get(oldestKey)!;
       this.items.delete(oldestKey);
-      this.totalBytes -= victim.sizeBytes;
+      this.totalBytes -= victim.sizeBytes + (victim.pdfSizeBytes ?? 0);
     }
 
     const now = this.now();
@@ -122,6 +128,7 @@ export class ReportStore {
       ...(input.tenantId ? { tenantId: input.tenantId } : {}),
       buffer: input.buffer,
       sizeBytes,
+      ...(input.sheetSpecs ? { sheetSpecs: input.sheetSpecs } : {}),
       createdAt: now,
       expiresAt: now + this.ttlMs,
     };
@@ -130,13 +137,51 @@ export class ReportStore {
     return record;
   }
 
+  getPdf(id: string): Buffer | undefined {
+    const entry = this.get(id);
+    if (!entry) return undefined;
+    if (entry.pdfBuffer) return entry.pdfBuffer;
+
+    const specs: SheetSpec[] = entry.sheetSpecs && entry.sheetSpecs.length > 0
+      ? entry.sheetSpecs
+      : [{
+          name: entry.title || 'Report',
+          rows: [
+            [{ type: 'string', value: entry.title || 'Tally Report', style: 'title' }],
+            [{ type: 'string', value: `Company: ${entry.company}`, style: 'subtitle' }],
+          ],
+        }];
+
+    const pdfBuffer = buildWorkbookPdf(specs, {
+      title: entry.title,
+      company: entry.company,
+    });
+
+    // Respect maxTotalBytes cap while never evicting the active report itself.
+    if (pdfBuffer.length + entry.sizeBytes <= this.maxTotalBytes) {
+      for (const [otherId, victim] of this.items) {
+        if (this.totalBytes + pdfBuffer.length <= this.maxTotalBytes) break;
+        if (otherId === id) continue;
+        this.items.delete(otherId);
+        this.totalBytes -= victim.sizeBytes + (victim.pdfSizeBytes ?? 0);
+      }
+      if (this.totalBytes + pdfBuffer.length <= this.maxTotalBytes) {
+        entry.pdfBuffer = pdfBuffer;
+        entry.pdfSizeBytes = pdfBuffer.length;
+        this.totalBytes += pdfBuffer.length;
+      }
+    }
+
+    return pdfBuffer;
+  }
+
   get(id: string): StoredReport | undefined {
     if (!id || typeof id !== 'string') return undefined;
     const entry = this.items.get(id);
     if (!entry) return undefined;
     if (entry.expiresAt <= this.now()) {
       this.items.delete(id);
-      this.totalBytes -= entry.sizeBytes;
+      this.totalBytes -= entry.sizeBytes + (entry.pdfSizeBytes ?? 0);
       return undefined;
     }
     // Refresh insertion order for LRU.

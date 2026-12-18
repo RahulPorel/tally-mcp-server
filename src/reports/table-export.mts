@@ -268,6 +268,7 @@ function buildTrialBalanceWorkbook(opts: {
     fileName: `${safeTitle}.xlsx`,
     buffer: buildWorkbookXlsx(sheets),
     sheets: sheets.map(s => s.name),
+    sheetSpecs: sheets,
     summary: {
       rowCount: opts.table.rows.length,
       columnCount: colCount,
@@ -407,6 +408,7 @@ export function buildExcelFromStructuredTable(opts: {
     fileName: `${safeTitle}.xlsx`,
     buffer: buildWorkbookXlsx(sheets),
     sheets: sheets.map(s => s.name),
+    sheetSpecs: sheets,
     summary: {
       rowCount: opts.table.rows.length,
       columnCount: colCount,

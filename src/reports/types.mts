@@ -86,6 +86,8 @@ export const REPORT_CATALOG: readonly ReportCatalogEntry[] = [
 
 export const REPORT_TYPE_IDS = REPORT_CATALOG.map(r => r.id) as [ReportType, ...ReportType[]];
 
+import type { SheetSpec } from '../xlsx-writer.mjs';
+
 export type TallyPullFn = (
   reportName: string,
   params: Map<string, any>
@@ -100,6 +102,7 @@ export interface GeneratedWorkbook {
   fileName: string;
   buffer: Buffer;
   sheets: string[];
+  sheetSpecs?: SheetSpec[];
   summary: Record<string, unknown>;
   warnings: string[];
 }

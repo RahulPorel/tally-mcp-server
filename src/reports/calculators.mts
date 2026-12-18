@@ -588,6 +588,7 @@ async function buildCashFlowReport(
     fileName: `${safeFileSegment(company)}_Cash_Flow_${period.fromDate}_to_${period.toDate}.xlsx`,
     buffer: buildWorkbookXlsx(sheets),
     sheets: sheets.map(s => s.name),
+    sheetSpecs: sheets,
     summary: {
       openingCashAndBank: totalOpening,
       operatingNet: netOperating,
@@ -936,6 +937,7 @@ async function buildServiceBillingReport(
     fileName: `${safeFileSegment(company)}_Service_Billing_${period.fromDate}_to_${period.toDate}.xlsx`,
     buffer: buildWorkbookXlsx(sheets),
     sheets: sheets.map(s => s.name),
+    sheetSpecs: sheets,
     summary: {
       invoiceCount: invoices.length,
       creditNoteCount,
@@ -1525,6 +1527,7 @@ async function buildProfitAndLossReport(
     fileName: `${safeFileSegment(company)}_Profit_and_Loss_${period.fromDate}_to_${period.toDate}.xlsx`,
     buffer: buildWorkbookXlsx(sheets),
     sheets: sheets.map(s => s.name),
+    sheetSpecs: sheets,
     summary: {
       totalRevenue: totalRev,
       totalDirectCosts: totalDirect,
@@ -1781,6 +1784,7 @@ async function buildInvestmentReport(
     fileName: `${safeFileSegment(company)}_Investment_Report_${period.fromDate}_to_${period.toDate}.xlsx`,
     buffer: buildWorkbookXlsx(sheets),
     sheets: sheets.map(s => s.name),
+    sheetSpecs: sheets,
     summary: {
       investmentLedgerCount: assetLedgers.length,
       openingBalance: totalOpen,
@@ -2111,6 +2115,7 @@ async function buildSegmentProfitabilityReport(
     fileName: `${safeFileSegment(company)}_${stems[segmentKey]}_${period.fromDate}_to_${period.toDate}.xlsx`,
     buffer: buildWorkbookXlsx(sheets),
     sheets: sheets.map(s => s.name),
+    sheetSpecs: sheets,
     summary: {
       segmentRevenue: fyRev,
       directCosts: fyDirect,
@@ -2289,6 +2294,7 @@ async function buildExpenseSheetQuarterlyReport(
     fileName: `${safeFileSegment(company)}_Expense_Sheet_Quarterly_${period.fromDate}_to_${period.toDate}.xlsx`,
     buffer: buildWorkbookXlsx(sheets),
     sheets: sheets.map(s => s.name),
+    sheetSpecs: sheets,
     summary: {
       expenseLedgerCount: expenseLedgers.length,
       totalExpenses,

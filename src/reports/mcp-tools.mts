@@ -14,13 +14,13 @@ import { buildExcelFromStructuredTable } from './table-export.mjs';
 import { REPORT_TYPE_IDS, type GeneratedWorkbook, type ReportType, type TallyPullFn } from './types.mjs';
 
 export const EXCEL_REPORTING_INSTRUCTIONS = `Excel Reporting & Financial Statement Formatting Guidance:
-- Use \`generate-excel-report\` immediately whenever the user asks for an Excel report, spreadsheet, .xlsx, OR asks for any of these management reports (even without saying "Excel"): Cash flow, Service Billing, Profit & Loss statement, Investment, M365 Profitability_Quarterly, IT security Profitability_Quarterly, SI & FMS Profitability_Quarterly, Expense sheet_Quarterly.
-- Use \`export-table-to-excel\` whenever an ad-hoc query (\`trial-balance\`, \`gstr1-summary\`, \`gstr2-summary\`, \`ledger-account\`, \`bills-outstanding\`, \`stock-summary\`, or \`query-database\`) would otherwise produce a wide or multi-row (>15 rows) table in chat, or when the user asks to export any Tally report to Excel.
+- Use \`generate-excel-report\` immediately whenever the user asks for an Excel report, PDF report, spreadsheet, .xlsx, OR asks for any of these management reports (even without saying "Excel" or "PDF"): Cash flow, Service Billing, Profit & Loss statement, Investment, M365 Profitability_Quarterly, IT security Profitability_Quarterly, SI & FMS Profitability_Quarterly, Expense sheet_Quarterly.
+- Use \`export-table-to-excel\` whenever an ad-hoc query (\`trial-balance\`, \`gstr1-summary\`, \`gstr2-summary\`, \`ledger-account\`, \`bills-outstanding\`, \`stock-summary\`, or \`query-database\`) would otherwise produce a wide or multi-row (>15 rows) table in chat, or when the user asks to export any Tally report to Excel or PDF.
 - When presenting financial statements in chat (Profit & Loss, Trial Balance, Balance Sheet), always follow Tally / industry-standard grouped structure rather than flat alphabetical ledger dumps:
   * Profit & Loss: group by Trading Account (Sales / Direct Incomes minus Purchase / Direct Expenses = Gross Profit), then Other Income minus Indirect Expenses = Net Profit. Omit ₹0 Opening/Closing Stock lines unless non-zero, and present positive section figures clearly.
   * Trial Balance: summarize Opening Balance (Dr/Cr), Transactions (Debit / Credit), and Closing Balance (Dr/Cr) rather than printing negative numbers for both debits and credits.
 - Keep brief single-fact lookups (a single ledger balance, loaded company list, invoice existence check) inline in chat.
-- After generating an Excel report, return a concise executive summary matching the structured sections from \`summary\`, highlight any \`warnings\`, and present the clickable \`downloadUrl\` (or \`localFilePath\` in local mode). Never dump raw ungrouped ledger tables alongside an Excel link, and never invent figures.`;
+- After generating a report, return a concise executive summary matching the structured sections from \`summary\`, highlight any \`warnings\`, and present the clickable \`downloadUrl\` (Excel .xlsx) and \`pdfDownloadUrl\` (PDF) when returned (or \`localFilePath\` in local mode). Never dump raw ungrouped ledger tables alongside a download link, and never invent figures.`;
 
 export interface ExcelToolContext {
   pull: TallyPullFn;
@@ -58,7 +58,9 @@ function storeOrSaveWorkbook(
 ): {
   reportId?: string;
   fileName: string;
+  pdfFileName?: string;
   downloadUrl?: string;
+  pdfDownloadUrl?: string;
   localFilePath?: string;
   expiresAt?: string;
   downloadAuthMode?: ReportDownloadAuthMode;
@@ -73,16 +75,25 @@ function storeOrSaveWorkbook(
       ownerOid: authCtx.principal?.objectId,
       tenantId: authCtx.principal?.tenantId,
       buffer: wb.buffer,
+      sheetSpecs: wb.sheetSpecs,
     });
     const base = ctx.mcpDomain.replace(/\/+$/, '');
     const mode = ctx.downloadAuthMode ?? parseReportDownloadAuthMode(process.env.REPORT_DOWNLOAD_AUTH);
-    const downloadUrl = mode === 'signed-token'
-      ? `${base}/reports/${stored.id}?token=${encodeURIComponent(ctx.reportStore.createSignedToken(stored.id, stored.expiresAt))}`
+    const signedToken = mode === 'signed-token'
+      ? encodeURIComponent(ctx.reportStore.createSignedToken(stored.id, stored.expiresAt))
+      : null;
+    const downloadUrl = signedToken
+      ? `${base}/reports/${stored.id}?token=${signedToken}`
       : `${base}/reports/${stored.id}`;
+    const pdfDownloadUrl = signedToken
+      ? `${base}/reports/${stored.id}?token=${signedToken}&format=pdf`
+      : `${base}/reports/${stored.id}?format=pdf`;
     return {
       reportId: stored.id,
       fileName: stored.fileName,
+      pdfFileName: stored.fileName.replace(/\.xlsx$/i, '.pdf'),
       downloadUrl,
+      pdfDownloadUrl,
       expiresAt: new Date(stored.expiresAt).toISOString(),
       downloadAuthMode: mode,
     };
@@ -261,8 +272,8 @@ export function registerExcelReportTools(mcpServer: McpServer, ctx: ExcelToolCon
                 ? (delivery.downloadAuthMode === 'session-or-password'
                     ? 'Share downloadUrl with the user. Clicking it in a browser will prompt for the server password if not already signed in.'
                     : delivery.downloadAuthMode === 'entra-bearer'
-                      ? 'Share downloadUrl only with the authenticated report owner (requires matching Entra Bearer token).'
-                      : 'Share downloadUrl with the user; it expires automatically.')
+                      ? 'Share downloadUrl (.xlsx) and pdfDownloadUrl (.pdf) with the signed-in user; opening in a browser authenticates via Microsoft Entra for the report owner.'
+                      : 'Share downloadUrl (.xlsx) and pdfDownloadUrl (.pdf) with the user; they expire automatically.')
                 : 'Workbook saved locally.',
             }, null, 2),
           }],

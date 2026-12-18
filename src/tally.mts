@@ -36,6 +36,33 @@ const tallyRequestTimeoutMs = () => parseIntEnv(process.env.TALLY_REQUEST_TIMEOU
 // <100ms. If the ping doesn't come back in 3s we treat Tally as wedged and abort
 // the heavy call immediately with a clear error instead of waiting the full 30s.
 const tallyPingTimeoutMs = () => parseIntEnv(process.env.TALLY_PING_TIMEOUT_MS, 3000);
+// TallyPrime's HTTP XML engine is single-threaded and can crash under concurrent multi-user
+// bursts. Serialize XML round-trips strictly 1-at-a-time (configurable via TALLY_XML_MAX_CONCURRENT).
+const tallyMaxConcurrent = () => Math.max(1, parseIntEnv(process.env.TALLY_XML_MAX_CONCURRENT, 1));
+const tallyMaxQueueDepth = () => Math.max(1, parseIntEnv(process.env.TALLY_XML_MAX_QUEUE, 64));
+
+let activeXmlRequests = 0;
+const xmlWaitQueue: Array<() => void> = [];
+
+async function withTallyXmlSlot<T>(fn: () => Promise<T>): Promise<T> {
+    const maxConc = tallyMaxConcurrent();
+    if (activeXmlRequests >= maxConc) {
+        if (xmlWaitQueue.length >= tallyMaxQueueDepth()) {
+            throw new Error('Tally XML server is busy handling other requests. Please retry in a few seconds.');
+        }
+        await new Promise<void>((resolve) => {
+            xmlWaitQueue.push(resolve);
+        });
+    }
+    activeXmlRequests++;
+    try {
+        return await fn();
+    } finally {
+        activeXmlRequests--;
+        const next = xmlWaitQueue.shift();
+        if (next) next();
+    }
+}
 const __dirname = import.meta.dirname;
 const lstPullReport: m.ModelPullReportInfo[] = JSON.parse(fs.readFileSync(path.join(__dirname, '../pull/config.json'), 'utf-8'))['reports'];
 const lstPushTemplate: m.ModelPushTemplateInfo[] = JSON.parse(fs.readFileSync(path.join(__dirname, '../push/config.json'), 'utf-8'))['templates'];
@@ -206,6 +233,10 @@ function sendTally(xmlRequest: string): Promise<string> {
 }
 
 export function postTallyXML(xml: string, opts?: { timeoutMs?: number }): Promise<string> {
+    return withTallyXmlSlot(() => postTallyXMLDirect(xml, opts));
+}
+
+function postTallyXMLDirect(xml: string, opts?: { timeoutMs?: number }): Promise<string> {
     const timeoutMs = opts?.timeoutMs ?? tallyRequestTimeoutMs();
     return new Promise<string>((resolve, reject) => {
         try {

@@ -3,6 +3,7 @@ import path from 'node:path';
 import dotenv from 'dotenv';
 import { createHttpApp } from './http-app.mjs';
 import { parseAuthMode, parseMcpProfile, type CompanyAuthorizer } from './auth/context.mjs';
+import { EntraBrowserAuth } from './auth/entra-browser.mjs';
 import { EntraJwtVerifier } from './auth/entra.mjs';
 import { loadAccessPolicyFile } from './auth/policy.mjs';
 import { stateRoot } from './state-dir.mjs';
@@ -49,6 +50,7 @@ try {
 
 let authPassword = process.env.PASSWORD || '';
 let entraVerifier: EntraJwtVerifier | undefined;
+let entraBrowserAuth: EntraBrowserAuth | undefined;
 let accessPolicy: CompanyAuthorizer | undefined;
 
 if (authMode === 'entra-jwt') {
@@ -63,6 +65,12 @@ if (authMode === 'entra-jwt') {
     console.error('[security] FATAL: AUTH_MODE=entra-jwt requires ENTRA_TENANT_ID, ENTRA_AUDIENCE, and AUTH_POLICY_PATH.');
     process.exit(1);
   }
+  const browserClientId = (process.env.ENTRA_CLIENT_ID || '').trim();
+  const browserClientSecret = (process.env.ENTRA_CLIENT_SECRET || '').trim();
+  if (Boolean(browserClientId) !== Boolean(browserClientSecret)) {
+    console.error('[security] FATAL: Browser report sign-in requires both ENTRA_CLIENT_ID and ENTRA_CLIENT_SECRET (or omit both).');
+    process.exit(1);
+  }
   try {
     entraVerifier = new EntraJwtVerifier({
       tenantId,
@@ -72,6 +80,26 @@ if (authMode === 'entra-jwt') {
       jwksUri: process.env.ENTRA_JWKS_URI || undefined,
     });
     accessPolicy = loadAccessPolicyFile(policyPath);
+    if (browserClientId && browserClientSecret) {
+      const audienceList = audience.split(',').map(s => s.trim()).filter(Boolean);
+      const apiUriBase = (audienceList.find(a => a.includes('://')) ?? `api://${browserClientId}`).replace(/\/+$/, '');
+      const browserScopes = [
+        'openid',
+        'profile',
+        ...(requiredScopes.length > 0
+          ? requiredScopes.map(s => (s.includes('://') ? s : `${apiUriBase}/${s}`))
+          : [`${apiUriBase}/Tally.Read`]),
+      ];
+      const redirectUri = (process.env.ENTRA_REPORT_REDIRECT_URI || `${mcpDomain.replace(/\/+$/, '')}/reports/auth/callback`).trim();
+      entraBrowserAuth = new EntraBrowserAuth({
+        tenantId,
+        clientId: browserClientId,
+        clientSecret: browserClientSecret,
+        redirectUri,
+        scopes: browserScopes,
+        verifier: entraVerifier,
+      });
+    }
   } catch (err) {
     console.error(`[security] FATAL: Invalid Entra configuration — ${err instanceof Error ? err.message : String(err)}`);
     process.exit(1);
@@ -100,6 +128,7 @@ const { app } = createHttpApp({
   authMode,
   mcpProfile,
   entraVerifier,
+  entraBrowserAuth,
   accessPolicy,
   adminSecret: process.env.ADMIN_SECRET || '',
   mcpDomain,

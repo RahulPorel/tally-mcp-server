@@ -20,12 +20,14 @@ import {
   type McpProfile,
   type VerifiedPrincipal,
 } from './auth/context.mjs';
+import type { EntraBrowserAuth } from './auth/entra-browser.mjs';
 import type { EntraJwtVerifier } from './auth/entra.mjs';
 import {
   parseCookieHeader,
   parseReportDownloadAuthMode,
   ReportStore,
   type ReportDownloadAuthMode,
+  type StoredReport,
 } from './reports/store.mjs';
 
 // The Express application for remote (HTTP) mode: MCP transport + the auth endpoints in front of it.
@@ -41,6 +43,8 @@ export interface HttpAppOptions {
   mcpProfile?: McpProfile;
   /** Configured Entra JWT verifier (required when authMode === 'entra-jwt'). */
   entraVerifier?: EntraJwtVerifier;
+  /** Optional browser OIDC helper allowing signed-in users to open /reports/* links directly. */
+  entraBrowserAuth?: EntraBrowserAuth;
   /** Company authorization policy enforced per authenticated principal. */
   accessPolicy?: CompanyAuthorizer;
   /** Optional ADMIN_SECRET. */
@@ -87,6 +91,7 @@ export function createHttpApp(options: HttpAppOptions): HttpApp {
 const mcpDomain = options.mcpDomain;
 const __dirname = options.stateDir;
 const authMode: AuthMode = options.authMode ?? parseAuthMode(process.env.AUTH_MODE);
+const entraBrowserAuth = authMode === 'entra-jwt' ? options.entraBrowserAuth : undefined;
 const mcpProfile: McpProfile = options.mcpProfile ?? (process.env.MCP_PROFILE
   ? parseMcpProfile(process.env.MCP_PROFILE)
   : (authMode === 'entra-jwt' ? 'review-readonly' : 'full'));
@@ -858,7 +863,7 @@ app.post('/token', authRateLimiter, (req, res) => {
 const safeReportNextPath = (raw: unknown): string | null => {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
-  return /^\/reports\/[A-Za-z0-9_-]{8,64}$/.test(trimmed) ? trimmed : null;
+  return /^\/reports\/[A-Za-z0-9_-]{8,64}(?:\?format=pdf)?$/.test(trimmed) ? trimmed : null;
 };
 
 const renderReportPageShell = (pageTitle: string, bodyHtml: string): string => `<!DOCTYPE html>
@@ -953,10 +958,100 @@ app.post('/reports/auth', authRateLimiter, (req, res) => {
   return res.redirect(303, nextPath);
 });
 
+const cookieSecureSuffix = mcpDomain.toLowerCase().startsWith('https://') ? '; Secure' : '';
+
+const sendReportRecord = (
+  res: express.Response,
+  record: StoredReport,
+  wantsPdf: boolean,
+  forceAttachment: boolean,
+): express.Response => {
+  if (wantsPdf) {
+    const pdfBuf = reportStore.getPdf(record.id);
+    if (!pdfBuf) {
+      return setPrivateNoCacheHeaders(res.status(404)).json({ error: 'Report not found or expired.' });
+    }
+    const pdfFileName = record.fileName.replace(/\.xlsx$/i, '.pdf');
+    const disposition = forceAttachment ? 'attachment' : 'inline';
+    console.log(`[reports] download reportId=${record.id} format=pdf type=${record.reportType} bytes=${pdfBuf.length}`);
+    return setPrivateNoCacheHeaders(res.status(200))
+      .header('Content-Type', 'application/pdf')
+      .header('Content-Disposition', `${disposition}; filename="${pdfFileName}"`)
+      .header('Content-Length', String(pdfBuf.length))
+      .header('X-Content-Type-Options', 'nosniff')
+      .send(pdfBuf);
+  }
+  console.log(`[reports] download reportId=${record.id} format=xlsx type=${record.reportType} bytes=${record.sizeBytes}`);
+  return setPrivateNoCacheHeaders(res.status(200))
+    .header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    .header('Content-Disposition', `attachment; filename="${record.fileName}"`)
+    .header('Content-Length', String(record.sizeBytes))
+    .header('X-Content-Type-Options', 'nosniff')
+    .send(record.buffer);
+};
+
+app.get('/reports/auth/login', reportDownloadRateLimiter, (req, res) => {
+  if (authMode !== 'entra-jwt' || !entraBrowserAuth) {
+    return setPrivateNoCacheHeaders(res.status(404)).json({ error: 'Not available' });
+  }
+  const nextPath = safeReportNextPath(req.query.next);
+  if (!nextPath) {
+    return setPrivateNoCacheHeaders(res.status(400))
+      .header('Content-Type', 'text/html; charset=utf-8')
+      .send(renderReportStatusHtml('Invalid Report Link', 'The requested report download path is invalid.'));
+  }
+  const { authorizeUrl, oidcCookieValue } = entraBrowserAuth.createLoginRedirect(nextPath);
+  res.setHeader(
+    'Set-Cookie',
+    `tally_report_oidc=${encodeURIComponent(oidcCookieValue)}; HttpOnly; SameSite=Lax; Path=/reports/auth; Max-Age=300${cookieSecureSuffix}`,
+  );
+  setPrivateNoCacheHeaders(res);
+  return res.redirect(302, authorizeUrl);
+});
+
+app.get('/reports/auth/callback', reportDownloadRateLimiter, async (req, res) => {
+  if (authMode !== 'entra-jwt' || !entraBrowserAuth) {
+    return setPrivateNoCacheHeaders(res.status(404)).json({ error: 'Not available' });
+  }
+  const clearOidcCookie = `tally_report_oidc=; HttpOnly; SameSite=Lax; Path=/reports/auth; Max-Age=0${cookieSecureSuffix}`;
+  if (req.query.error) {
+    res.setHeader('Set-Cookie', clearOidcCookie);
+    return setPrivateNoCacheHeaders(res.status(401))
+      .header('Content-Type', 'text/html; charset=utf-8')
+      .send(renderReportStatusHtml(
+        'Microsoft Sign-In Declined',
+        'Microsoft Entra sign-in was cancelled or declined. Return to Copilot and click the report link again.',
+      ));
+  }
+
+  const rawOidc = parseCookieHeader(req.headers['cookie'], 'tally_report_oidc');
+  const exchange = await entraBrowserAuth.exchangeCallback({
+    code: req.query.code,
+    state: req.query.state,
+    rawOidcCookie: rawOidc,
+  });
+  if (!exchange.ok) {
+    res.setHeader('Set-Cookie', clearOidcCookie);
+    return setPrivateNoCacheHeaders(res.status(401))
+      .header('Content-Type', 'text/html; charset=utf-8')
+      .send(renderReportStatusHtml(
+        'Authentication Verification Failed',
+        'Unable to verify your Microsoft Entra sign-in session. Return to Copilot and open the report link again.',
+      ));
+  }
+
+  const sessionCookie = `tally_report_session=${encodeURIComponent(exchange.sessionCookieValue)}; HttpOnly; SameSite=Lax; Path=/reports; Max-Age=${exchange.maxAgeSec}${cookieSecureSuffix}`;
+  res.setHeader('Set-Cookie', [clearOidcCookie, sessionCookie]);
+  setPrivateNoCacheHeaders(res);
+  return res.redirect(303, exchange.nextPath);
+});
+
 app.get('/reports/:reportId', reportDownloadRateLimiter, async (req, res) => {
   const accept = req.headers['accept'] || '';
   const wantsJson = Boolean(req.headers['authorization']) || accept.includes('application/json');
   const wantsHtmlBrowser = !wantsJson && accept.includes('text/html');
+  const wantsPdf = String(req.query.format ?? '').trim().toLowerCase() === 'pdf';
+  const forceAttachment = String(req.query.download ?? '').trim() === '1';
 
   const reportId = req.params.reportId;
   if (typeof reportId !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(reportId)) {
@@ -968,9 +1063,27 @@ app.get('/reports/:reportId', reportDownloadRateLimiter, async (req, res) => {
     return setPrivateNoCacheHeaders(res.status(400)).json({ error: 'Invalid report ID' });
   }
 
-  const principal = await authenticate(req);
+  let principal = await authenticate(req);
   if (authMode === 'entra-jwt') {
+    if (!principal && entraBrowserAuth && !req.headers['authorization']) {
+      const sess = entraBrowserAuth.verifySessionCookie(parseCookieHeader(req.headers['cookie'], 'tally_report_session'));
+      if (sess) {
+        principal = {
+          authType: 'entra-jwt',
+          tenantId: sess.tenantId,
+          objectId: sess.objectId,
+          scopes: [],
+          roles: [],
+          groups: [],
+        };
+      }
+    }
     if (!principal) {
+      if (entraBrowserAuth && wantsHtmlBrowser) {
+        const nextDest = wantsPdf ? `/reports/${reportId}?format=pdf` : `/reports/${reportId}`;
+        setPrivateNoCacheHeaders(res);
+        return res.redirect(302, `/reports/auth/login?next=${encodeURIComponent(nextDest)}`);
+      }
       if (wantsHtmlBrowser) {
         return setPrivateNoCacheHeaders(res.status(401))
           .header('WWW-Authenticate', wwwAuthenticateHeader)
@@ -986,22 +1099,32 @@ app.get('/reports/:reportId', reportDownloadRateLimiter, async (req, res) => {
     }
     const record = reportStore.get(reportId);
     if (!record) {
+      if (wantsHtmlBrowser) {
+        return setPrivateNoCacheHeaders(res.status(404))
+          .header('Content-Type', 'text/html; charset=utf-8')
+          .send(renderReportStatusHtml(
+            'Report Not Found or Expired',
+            'This report has expired or is no longer available in memory. Please ask your assistant to generate it again.',
+          ));
+      }
       return setPrivateNoCacheHeaders(res.status(404)).json({
         error: 'Report not found or expired. Please regenerate the Excel report.',
       });
     }
     if (!record.ownerOid || record.ownerOid !== principal.objectId || (record.tenantId && record.tenantId !== principal.tenantId)) {
+      if (wantsHtmlBrowser) {
+        return setPrivateNoCacheHeaders(res.status(403))
+          .header('Content-Type', 'text/html; charset=utf-8')
+          .send(renderReportStatusHtml(
+            'Access Denied',
+            'This report belongs to a different Microsoft 365 account. Ask your assistant to generate your own copy.',
+          ));
+      }
       return setPrivateNoCacheHeaders(res.status(403)).json({
         error: 'Forbidden: Report belongs to another principal',
       });
     }
-    console.log(`[reports] download reportId=${record.id} type=${record.reportType} bytes=${record.sizeBytes}`);
-    return setPrivateNoCacheHeaders(res.status(200))
-      .header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-      .header('Content-Disposition', `attachment; filename="${record.fileName}"`)
-      .header('Content-Length', String(record.sizeBytes))
-      .header('X-Content-Type-Options', 'nosniff')
-      .send(record.buffer);
+    return sendReportRecord(res, record, wantsPdf, forceAttachment);
   }
 
   let authorized = Boolean(principal);
@@ -1025,8 +1148,9 @@ app.get('/reports/:reportId', reportDownloadRateLimiter, async (req, res) => {
       }
       return setPrivateNoCacheHeaders(res.status(401)).json({ error: 'Unauthorized: Valid authentication required to download report' });
     }
+    const nextDest = wantsPdf ? `/reports/${reportId}?format=pdf` : `/reports/${reportId}`;
     setPrivateNoCacheHeaders(res);
-    return res.redirect(303, `/reports/auth?next=${encodeURIComponent(`/reports/${reportId}`)}`);
+    return res.redirect(303, `/reports/auth?next=${encodeURIComponent(nextDest)}`);
   }
 
   const record = reportStore.get(reportId);
@@ -1044,13 +1168,7 @@ app.get('/reports/:reportId', reportDownloadRateLimiter, async (req, res) => {
     });
   }
 
-  console.log(`[reports] download reportId=${record.id} type=${record.reportType} bytes=${record.sizeBytes}`);
-  return setPrivateNoCacheHeaders(res.status(200))
-    .header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-    .header('Content-Disposition', `attachment; filename="${record.fileName}"`)
-    .header('Content-Length', String(record.sizeBytes))
-    .header('X-Content-Type-Options', 'nosniff')
-    .send(record.buffer);
+  return sendReportRecord(res, record, wantsPdf, forceAttachment);
 });
 
 // Final error handler — prevent Express from leaking local filesystem stack traces to HTTP callers.
