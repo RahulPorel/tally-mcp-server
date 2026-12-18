@@ -50,16 +50,17 @@ function formatColumnHeader(name: string, humanize: boolean): string {
 }
 
 const TRIAL_BALANCE_COLS = ['ledger_name', 'group_name', 'opening_balance', 'net_debit', 'net_credit', 'closing_balance'] as const;
+const BILLS_AGEING_COLS = ['bill_date', 'reference_number', 'outstanding_amount', 'party_name', 'overdue_days'] as const;
 
-function trialBalanceColumnMap(cols: StructuredTableColumn[]): Record<(typeof TRIAL_BALANCE_COLS)[number], number> | null {
+function matchColumnMap<T extends readonly string[]>(cols: StructuredTableColumn[], required: T): Record<T[number], number> | null {
   const index = new Map<string, number>();
   cols.forEach((c, i) => index.set(c.name.trim().toLowerCase(), i));
-  if (cols.length !== TRIAL_BALANCE_COLS.length) return null;
-  const out = {} as Record<(typeof TRIAL_BALANCE_COLS)[number], number>;
-  for (const req of TRIAL_BALANCE_COLS) {
+  if (cols.length !== required.length) return null;
+  const out = {} as Record<T[number], number>;
+  for (const req of required) {
     const pos = index.get(req);
     if (pos === undefined) return null;
-    out[req] = pos;
+    (out as Record<string, number>)[req] = pos;
   }
   return out;
 }
@@ -284,6 +285,246 @@ function buildTrialBalanceWorkbook(opts: {
   };
 }
 
+function round2(n: number): number {
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+type AgeingBucketKey = 'b0_30' | 'b31_60' | 'b61_90' | 'b90_plus';
+
+function classifyAgeingBucket(overdueDays: number): { key: AgeingBucketKey; label: string } {
+  if (overdueDays <= 30) return { key: 'b0_30', label: '0-30 Days' };
+  if (overdueDays <= 60) return { key: 'b31_60', label: '31-60 Days' };
+  if (overdueDays <= 90) return { key: 'b61_90', label: '61-90 Days' };
+  return { key: 'b90_plus', label: 'Above 90 Days' };
+}
+
+function buildBillsAgeingWorkbook(opts: {
+  title: string;
+  company: string;
+  sourceRef: string;
+  table: StructuredTableResult;
+  colMap: Record<(typeof BILLS_AGEING_COLS)[number], number>;
+  now: Date;
+  warnings: string[];
+}): GeneratedWorkbook {
+  const parsed = opts.table.rows.map((rawRow) => {
+    const rawAmt = Number(rawRow[opts.colMap.outstanding_amount] ?? 0);
+    const rawDays = Number(rawRow[opts.colMap.overdue_days] ?? 0);
+    return {
+      billDate: rawRow[opts.colMap.bill_date],
+      refNo: String(rawRow[opts.colMap.reference_number] ?? '').trim(),
+      rawAmount: Number.isFinite(rawAmt) ? rawAmt : 0,
+      partyName: String(rawRow[opts.colMap.party_name] ?? '').trim() || 'Unspecified Party',
+      overdueDays: Number.isFinite(rawDays) ? Math.max(0, Math.round(rawDays)) : 0,
+    };
+  });
+
+  // Tally Debtors receivables carry negative ClosingBalance; flip sign when net is negative so receivables display positively.
+  const rawNet = parsed.reduce((s, r) => s + r.rawAmount, 0);
+  const signFactor = rawNet < 0 ? -1 : 1;
+
+  interface PartyBucketAcc {
+    partyName: string;
+    billCount: number;
+    b0_30: number;
+    b31_60: number;
+    b61_90: number;
+    b90_plus: number;
+    total: number;
+  }
+
+  const byParty = new Map<string, PartyBucketAcc>();
+  const bucketTotals: Record<AgeingBucketKey, number> = { b0_30: 0, b31_60: 0, b61_90: 0, b90_plus: 0 };
+  let grandTotal = 0;
+
+  const billRowsNormalized = parsed.map((r) => {
+    const amount = round2(r.rawAmount * signFactor);
+    const bucket = classifyAgeingBucket(r.overdueDays);
+    bucketTotals[bucket.key] = round2(bucketTotals[bucket.key] + amount);
+    grandTotal = round2(grandTotal + amount);
+
+    const acc = byParty.get(r.partyName) ?? {
+      partyName: r.partyName,
+      billCount: 0,
+      b0_30: 0,
+      b31_60: 0,
+      b61_90: 0,
+      b90_plus: 0,
+      total: 0,
+    };
+    acc.billCount++;
+    acc[bucket.key] = round2(acc[bucket.key] + amount);
+    acc.total = round2(acc.total + amount);
+    byParty.set(r.partyName, acc);
+
+    return {
+      ...r,
+      amount,
+      bucketLabel: bucket.label,
+    };
+  });
+
+  const sortedParties = Array.from(byParty.values()).sort((a, b) => b.total - a.total || a.partyName.localeCompare(b.partyName));
+  const partyHeaders = ['Party Name', 'Bills', '0-30 Days', '31-60 Days', '61-90 Days', 'Above 90 Days', 'Total Outstanding', '% Share'];
+  const partyRows: CellInput[][] = [
+    [{ type: 'string', value: `${opts.title} - Party-wise Summary`, style: 'title' }],
+    [{
+      type: 'string',
+      value: `Company: ${opts.company}  |  Source: ${opts.sourceRef}  |  Generated: ${opts.now.toISOString().slice(0, 19).replace('T', ' ')} UTC`,
+      style: 'subtitle',
+    }],
+    [],
+    partyHeaders.map(h => ({ type: 'string' as const, value: h, style: 'header' as const })),
+  ];
+
+  const pStart = partyRows.length + 1;
+  const pEnd = pStart + sortedParties.length - 1;
+  const pTotalRow = pEnd + 1;
+
+  sortedParties.forEach((p, idx) => {
+    const z = idx % 2 === 1;
+    const rNum = pStart + idx;
+    const pct = grandTotal !== 0 ? p.total / grandTotal : 0;
+    partyRows.push([
+      { type: 'string', value: p.partyName, style: z ? 'textZebra' : 'text' },
+      { type: 'number', value: p.billCount, style: 'integer' },
+      { type: 'number', value: p.b0_30, style: z ? 'currencyZebra' : 'currency' },
+      { type: 'number', value: p.b31_60, style: z ? 'currencyZebra' : 'currency' },
+      { type: 'number', value: p.b61_90, style: z ? 'currencyZebra' : 'currency' },
+      { type: 'number', value: p.b90_plus, style: z ? 'currencyZebra' : 'currency' },
+      { type: 'formula', formula: `SUM(C${rNum}:F${rNum})`, value: p.total, style: 'currencyBold' },
+      { type: 'formula', formula: `IFERROR(G${rNum}/$G$${pTotalRow},0)`, value: pct, style: 'percent' },
+    ]);
+  });
+
+  if (sortedParties.length > 0) {
+    partyRows.push([
+      { type: 'string', value: 'Grand Total', style: 'labelTotal' },
+      { type: 'formula', formula: `SUM(B${pStart}:B${pEnd})`, value: billRowsNormalized.length, style: 'integerTotal' },
+      { type: 'formula', formula: `SUM(C${pStart}:C${pEnd})`, value: bucketTotals.b0_30, style: 'currencyTotal' },
+      { type: 'formula', formula: `SUM(D${pStart}:D${pEnd})`, value: bucketTotals.b31_60, style: 'currencyTotal' },
+      { type: 'formula', formula: `SUM(E${pStart}:E${pEnd})`, value: bucketTotals.b61_90, style: 'currencyTotal' },
+      { type: 'formula', formula: `SUM(F${pStart}:F${pEnd})`, value: bucketTotals.b90_plus, style: 'currencyTotal' },
+      { type: 'formula', formula: `SUM(G${pStart}:G${pEnd})`, value: grandTotal, style: 'currencyTotal' },
+      { type: 'formula', formula: `SUM(H${pStart}:H${pEnd})`, value: grandTotal !== 0 ? 1 : 0, style: 'percentTotal' },
+    ]);
+  }
+
+  // Sheet 2: Bill-wise (Invoice-wise) Ageing sorted by Party then Overdue descending.
+  const sortedBills = [...billRowsNormalized].sort((a, b) =>
+    a.partyName.localeCompare(b.partyName) || b.overdueDays - a.overdueDays || a.refNo.localeCompare(b.refNo),
+  );
+  const billHeaders = ['Party Name', 'Bill Date', 'Ref. No.', 'Overdue (Days)', 'Ageing Bucket', 'Outstanding Amount'];
+  const billRows: CellInput[][] = [
+    [{ type: 'string', value: `${opts.title} - Bill-wise Detail`, style: 'title' }],
+    [{
+      type: 'string',
+      value: `Company: ${opts.company}  |  ${sortedBills.length} bill(s) across ${sortedParties.length} party(ies)`,
+      style: 'subtitle',
+    }],
+    [],
+    billHeaders.map(h => ({ type: 'string' as const, value: h, style: 'header' as const })),
+  ];
+
+  const bStart = billRows.length + 1;
+  sortedBills.forEach((b, idx) => {
+    const z = idx % 2 === 1;
+    const dateCell: CellInput = b.billDate instanceof Date || (typeof b.billDate === 'string' && /^\d{4}-\d{2}-\d{2}/.test(b.billDate))
+      ? { type: 'date', value: b.billDate as Date | string, style: 'date' }
+      : { type: 'string', value: String(b.billDate ?? ''), style: z ? 'textZebra' : 'text' };
+    billRows.push([
+      { type: 'string', value: b.partyName, style: z ? 'textZebra' : 'text' },
+      dateCell,
+      { type: 'string', value: b.refNo, style: z ? 'textZebra' : 'text' },
+      { type: 'number', value: b.overdueDays, style: 'integer' },
+      { type: 'string', value: b.bucketLabel, style: z ? 'textZebra' : 'text' },
+      { type: 'number', value: b.amount, style: b.amount < 0 ? 'currencyNegRed' : (z ? 'currencyZebra' : 'currency') },
+    ]);
+  });
+
+  if (sortedBills.length > 0) {
+    const bEnd = billRows.length;
+    billRows.push([
+      { type: 'string', value: 'Grand Total', style: 'labelTotal' },
+      { type: 'string', value: '', style: 'labelTotal' },
+      { type: 'string', value: `${sortedBills.length} bill(s)`, style: 'labelTotal' },
+      { type: 'string', value: '', style: 'labelTotal' },
+      { type: 'string', value: '', style: 'labelTotal' },
+      { type: 'formula', formula: `SUM(F${bStart}:F${bEnd})`, value: grandTotal, style: 'currencyTotal' },
+    ]);
+  }
+
+  const metaRows: CellInput[][] = [
+    [{ type: 'string', value: 'Export Metadata', style: 'title' }, ''],
+    [],
+    [{ type: 'string', value: 'Title', style: 'textBold' }, { type: 'string', value: opts.title, style: 'text' }],
+    [{ type: 'string', value: 'Company', style: 'textBold' }, { type: 'string', value: opts.company, style: 'text' }],
+    [{ type: 'string', value: 'Source Reference', style: 'textBold' }, { type: 'string', value: opts.sourceRef, style: 'text' }],
+    [{ type: 'string', value: 'Parties', style: 'textBold' }, { type: 'number', value: sortedParties.length, style: 'integer' }],
+    [{ type: 'string', value: 'Bills Exported', style: 'textBold' }, { type: 'number', value: sortedBills.length, style: 'integer' }],
+    [{ type: 'string', value: 'Total Outstanding', style: 'textBold' }, { type: 'number', value: grandTotal, style: 'currencyBold' }],
+    [{ type: 'string', value: 'Generated (UTC)', style: 'textBold' }, { type: 'string', value: opts.now.toISOString(), style: 'text' }],
+  ];
+
+  const sheets: SheetSpec[] = [
+    {
+      name: 'Party-wise Ageing',
+      rows: partyRows,
+      merges: [
+        { startRow: 1, startCol: 1, endRow: 1, endCol: 8 },
+        { startRow: 2, startCol: 1, endRow: 2, endCol: 8 },
+      ],
+      freezeRow: 4,
+      autoFilter: sortedParties.length > 0 ? { startRow: 4, startCol: 1, endRow: 4 + sortedParties.length, endCol: 8 } : undefined,
+      colWidths: [34, 8, 15, 15, 15, 16, 18, 11],
+      landscape: true,
+    },
+    {
+      name: 'Bill-wise Ageing',
+      rows: billRows,
+      merges: [
+        { startRow: 1, startCol: 1, endRow: 1, endCol: 6 },
+        { startRow: 2, startCol: 1, endRow: 2, endCol: 6 },
+      ],
+      freezeRow: 4,
+      autoFilter: sortedBills.length > 0 ? { startRow: 4, startCol: 1, endRow: 4 + sortedBills.length, endCol: 6 } : undefined,
+      colWidths: [34, 13, 18, 14, 16, 18],
+      landscape: true,
+    },
+    {
+      name: 'Metadata',
+      rows: metaRows,
+      merges: [{ startRow: 1, startCol: 1, endRow: 1, endCol: 2 }],
+      colWidths: [24, 46],
+    },
+  ];
+
+  const safeTitle = opts.title.replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 48) || 'Bills_Outstanding_Ageing';
+  return {
+    reportType: 'table_export',
+    title: opts.title,
+    company: opts.company,
+    fromDate: opts.now.toISOString().slice(0, 10),
+    toDate: opts.now.toISOString().slice(0, 10),
+    fileName: `${safeTitle}.xlsx`,
+    buffer: buildWorkbookXlsx(sheets),
+    sheets: sheets.map(s => s.name),
+    sheetSpecs: sheets,
+    summary: {
+      billCount: sortedBills.length,
+      partyCount: sortedParties.length,
+      totalOutstanding: grandTotal,
+      ageingBuckets: {
+        '0-30 Days': bucketTotals.b0_30,
+        '31-60 Days': bucketTotals.b31_60,
+        '61-90 Days': bucketTotals.b61_90,
+        'Above 90 Days': bucketTotals.b90_plus,
+      },
+    },
+    warnings: opts.warnings,
+  };
+}
+
 export function buildExcelFromStructuredTable(opts: {
   title: string;
   company: string;
@@ -299,7 +540,7 @@ export function buildExcelFromStructuredTable(opts: {
     warnings.push(`Export truncated at ${opts.table.rows.length} rows.`);
   }
 
-  const tbMap = trialBalanceColumnMap(cols);
+  const tbMap = matchColumnMap(cols, TRIAL_BALANCE_COLS);
   if (tbMap) {
     return buildTrialBalanceWorkbook({
       title: opts.title,
@@ -307,6 +548,19 @@ export function buildExcelFromStructuredTable(opts: {
       sourceRef: opts.sourceRef,
       table: opts.table,
       colMap: tbMap,
+      now,
+      warnings,
+    });
+  }
+
+  const billsMap = matchColumnMap(cols, BILLS_AGEING_COLS);
+  if (billsMap) {
+    return buildBillsAgeingWorkbook({
+      title: opts.title,
+      company: opts.company,
+      sourceRef: opts.sourceRef,
+      table: opts.table,
+      colMap: billsMap,
       now,
       warnings,
     });

@@ -12,6 +12,7 @@ import { AccessPolicy } from './auth/policy.mjs';
 import { createHttpApp } from './http-app.mjs';
 import { buildWorkbookPdf } from './pdf-writer.mjs';
 import { ReportStore } from './reports/store.mjs';
+import { buildExcelFromStructuredTable } from './reports/table-export.mjs';
 import { readXlsx } from './spreadsheet.mjs';
 import { startFakeTally } from './testkit-fake-tally.mjs';
 import { postTallyXML } from './tally.mjs';
@@ -516,4 +517,54 @@ test('postTallyXML serializes concurrent multi-user requests strictly 1-at-a-tim
     }
     Object.assign(process.env, savedEnv);
   }
+});
+
+test('buildExcelFromStructuredTable renders Party-wise Ageing, Bill-wise Ageing, and PDF for bills-outstanding', () => {
+  const wb = buildExcelFromStructuredTable({
+    title: 'Outstanding Debtors Ageing as of 31 Mar 2027',
+    company: 'Matrix (Working 2025-26)',
+    sourceRef: 't_test_bills',
+    table: {
+      columns: [
+        { name: 'bill_date', type: 'date' },
+        { name: 'reference_number', type: 'string' },
+        { name: 'outstanding_amount', type: 'number' },
+        { name: 'party_name', type: 'string' },
+        { name: 'overdue_days', type: 'number' },
+      ],
+      rows: [
+        ['2027-03-15', 'INV-01', -10000, 'Alpha Traders', 16],
+        ['2027-02-01', 'INV-02', -25000, 'Beta Corp', 45],
+        ['2027-01-10', 'INV-03', -40000, 'Beta Corp', 75],
+        ['2026-11-20', 'INV-04', -60000, 'Gamma Ltd', 101],
+      ],
+    },
+  });
+
+  assert.deepEqual(wb.sheets, ['Party-wise Ageing', 'Bill-wise Ageing', 'Metadata']);
+  assert.equal(wb.summary.partyCount, 3);
+  assert.equal(wb.summary.billCount, 4);
+  assert.equal(wb.summary.totalOutstanding, 135000);
+  assert.deepEqual(wb.summary.ageingBuckets, {
+    '0-30 Days': 10000,
+    '31-60 Days': 25000,
+    '61-90 Days': 40000,
+    'Above 90 Days': 60000,
+  });
+
+  const partySheet = readXlsx(wb.buffer, 'Party-wise Ageing');
+  const pHeaderIdx = partySheet.rows.findIndex(r => r.cells[0] === 'Party Name');
+  assert.ok(pHeaderIdx >= 0);
+  assert.equal(partySheet.rows[pHeaderIdx + 1]!.cells[0], 'Beta Corp'); // sorted descending by Total Outstanding (65,000)
+  assert.equal(partySheet.rows[pHeaderIdx + 1]!.cells[6], 65000);
+
+  const billSheet = readXlsx(wb.buffer, 'Bill-wise Ageing');
+  const bHeaderIdx = billSheet.rows.findIndex(r => r.cells[4] === 'Ageing Bucket');
+  assert.ok(bHeaderIdx >= 0);
+  const grandRow = billSheet.rows.find(r => r.cells[0] === 'Grand Total')!;
+  assert.ok(grandRow);
+  assert.equal(grandRow.cells[3] ?? '', ''); // Overdue days is NOT summed!
+
+  const pdf = buildWorkbookPdf(wb.sheetSpecs!, { title: wb.title, company: wb.company });
+  assert.ok(pdf.toString('latin1').startsWith('%PDF-1.4'));
 });
