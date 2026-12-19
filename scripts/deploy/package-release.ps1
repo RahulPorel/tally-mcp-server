@@ -73,6 +73,11 @@ try {
         }
     }
 
+    $teamsAppSrc = Join-Path $repoRoot 'deploy\teams-app'
+    if (Test-Path -LiteralPath $teamsAppSrc) {
+        Copy-Item -LiteralPath $teamsAppSrc -Destination (Join-Path $stage 'deploy\teams-app') -Recurse -Force
+    }
+
     foreach ($rootFile in @(
         'authorize.html',
         'package.json',

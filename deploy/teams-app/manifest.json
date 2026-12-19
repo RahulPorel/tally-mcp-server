@@ -1,0 +1,68 @@
+{
+  "$schema": "https://developer.microsoft.com/en-us/json-schemas/teams/v1.17/MicrosoftTeams.schema.json",
+  "manifestVersion": "1.17",
+  "version": "1.0.0",
+  "id": "<BOT_APP_ID>",
+  "developer": {
+    "name": "Matrix3D IT Solutions Pvt. Ltd.",
+    "websiteUrl": "https://tally.rahulporel.com",
+    "privacyUrl": "https://tally.rahulporel.com/privacy",
+    "termsOfUseUrl": "https://tally.rahulporel.com/terms"
+  },
+  "icons": {
+    "color": "color.png",
+    "outline": "outline.png"
+  },
+  "name": {
+    "short": "Matrix3D Tally",
+    "full": "Matrix3D Tally Assistant (Read-Only)"
+  },
+  "description": {
+    "short": "Read-only TallyPrime financial reporting and insights with silent Microsoft 365 SSO.",
+    "full": "Ask questions about TallyPrime companies, ledgers, Trial Balance, Profit & Loss, Balance Sheet, Cash Flow, M365 / IT Security / SI & FMS Quarterly Profitability, Debtors Ageing, and GST summaries, and download Excel (.xlsx) or PDF reports securely."
+  },
+  "accentColor": "#1E3A8A",
+  "bots": [
+    {
+      "botId": "<BOT_APP_ID>",
+      "scopes": [
+        "personal"
+      ],
+      "supportsFiles": false,
+      "isNotificationOnly": false,
+      "commandLists": [
+        {
+          "scopes": [
+            "personal"
+          ],
+          "commands": [
+            {
+              "title": "Hi",
+              "description": "List available Tally companies and supported reports"
+            },
+            {
+              "title": "Profit & Loss",
+              "description": "Generate Profit & Loss statement with Excel and PDF downloads"
+            },
+            {
+              "title": "Debtors Ageing",
+              "description": "Generate party-wise and bill-wise outstanding ageing buckets"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "permissions": [
+    "identity",
+    "messageTeamMembers"
+  ],
+  "validDomains": [
+    "tally.rahulporel.com",
+    "token.botframework.com"
+  ],
+  "webApplicationInfo": {
+    "id": "<BOT_APP_ID>",
+    "resource": "api://botid-<BOT_APP_ID>"
+  }
+}

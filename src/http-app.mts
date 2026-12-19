@@ -22,6 +22,13 @@ import {
 } from './auth/context.mjs';
 import type { EntraBrowserAuth } from './auth/entra-browser.mjs';
 import type { EntraJwtVerifier } from './auth/entra.mjs';
+import type { EntraOboClient } from './auth/entra-obo.mjs';
+import type { LlmChatClient } from './teams/azure-openai.mjs';
+import type { BotFrameworkAuth } from './teams/bot-auth.mjs';
+import { createTeamsBotHandler, type TeamsBotHandler } from './teams/handler.mjs';
+import { LoopbackMcpBridge } from './teams/mcp-bridge.mjs';
+import { TeamsOrchestrator } from './teams/orchestrator.mjs';
+import type { BotFrameworkClient } from './teams/token-client.mjs';
 import {
   parseCookieHeader,
   parseReportDownloadAuthMode,
@@ -78,11 +85,21 @@ export interface HttpAppOptions {
   reportStore?: ReportStore;
   /** Download authorization mode for /reports/:id ('session-or-password' | 'signed-token' | 'entra-bearer'). */
   reportDownloadAuthMode?: ReportDownloadAuthMode;
+  /** Optional Teams Bot + Entra OBO runtime bundle (enabled only in 'entra-jwt' mode). */
+  teamsBot?: {
+    botAuth: BotFrameworkAuth;
+    tokenClient: BotFrameworkClient;
+    entraObo: EntraOboClient;
+    llmClient: LlmChatClient;
+    systemInstructions?: string;
+  };
 }
 
 export interface HttpApp {
   app: express.Express;
   reportStore: ReportStore;
+  /** Waits until any background Teams Bot turns finish (used in tests). */
+  waitForTeamsIdle: () => Promise<void>;
   /** Stops the periodic cleanup timer and closes any open MCP transports. */
   close: () => void;
 }
@@ -98,6 +115,9 @@ const mcpProfile: McpProfile = options.mcpProfile ?? (process.env.MCP_PROFILE
 
 if (authMode === 'entra-jwt' && !options.entraVerifier) {
   throw new Error('HttpAppOptions.entraVerifier is required when authMode is "entra-jwt".');
+}
+if (options.teamsBot && authMode !== 'entra-jwt') {
+  throw new Error('HttpAppOptions.teamsBot is supported only when authMode is "entra-jwt".');
 }
 if (authMode === 'local-oauth-password' && typeof options.password !== 'string') {
   throw new Error('HttpAppOptions.password is required when authMode is "local-oauth-password".');
@@ -150,13 +170,21 @@ const authRateLimiter = rateLimit({
   message: { error: 'Too many requests, try again later' }
 });
 
-// Generous per-IP limiter on report downloads so human clicks work freely while throttling abuse.
+// Rate limiting on report downloads and Teams webhook ingress.
 const reportDownloadRateLimiter = rateLimit({
   windowMs: options.authRateLimitWindowMs ?? parseIntEnv(process.env.AUTH_RATE_LIMIT_WINDOW_MS, 60000),
   max: parseIntEnv(process.env.REPORT_RATE_LIMIT_MAX, 60),
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many report download requests, try again later' }
+});
+
+const teamsRateLimiter = rateLimit({
+  windowMs: 60000,
+  max: parseIntEnv(process.env.TEAMS_RATE_LIMIT_MAX, 120),
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many Teams Bot webhook requests, try again later' }
 });
 
 const authPassword = options.password ?? '';
@@ -1171,6 +1199,35 @@ app.get('/reports/:reportId', reportDownloadRateLimiter, async (req, res) => {
   return sendReportRecord(res, record, wantsPdf, forceAttachment);
 });
 
+let teamsHandler: TeamsBotHandler | undefined;
+if (authMode === 'entra-jwt' && options.teamsBot) {
+  const mcpBridge = new LoopbackMcpBridge({
+    entraVerifier: options.entraVerifier!,
+    reportStore,
+    mcpDomain,
+    mcpProfile,
+    downloadAuthMode: reportDownloadAuthMode,
+    accessPolicy: options.accessPolicy,
+    redactAudit,
+  });
+  const orchestrator = new TeamsOrchestrator({
+    mcpBridge,
+    llmClient: options.teamsBot.llmClient,
+    mcpDomain,
+    systemInstructions: options.teamsBot.systemInstructions,
+  });
+  teamsHandler = createTeamsBotHandler({
+    botAuth: options.teamsBot.botAuth,
+    tokenClient: options.teamsBot.tokenClient,
+    entraObo: options.teamsBot.entraObo,
+    orchestrator,
+  });
+  app.post('/api/messages', teamsRateLimiter, (req, res) => {
+    void teamsHandler!.handleRequest(req, res);
+  });
+  console.log('[teams] Registered Teams SSO + OBO Bot endpoint at POST /api/messages');
+}
+
 // Final error handler — prevent Express from leaking local filesystem stack traces to HTTP callers.
 app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
   if (res.headersSent) {
@@ -1190,10 +1247,15 @@ app.use((err: unknown, _req: express.Request, res: express.Response, next: expre
 
 const close = () => {
   clearInterval(cleanupTimer);
+  teamsHandler?.close();
   for (const entry of transports.values()) {
     try { void entry.transport.close(); } catch {}
   }
 };
 
-return { app, reportStore, close };
+const waitForTeamsIdle = async (): Promise<void> => {
+  await teamsHandler?.waitForIdle();
+};
+
+return { app, reportStore, waitForTeamsIdle, close };
 }

@@ -1,6 +1,6 @@
 # Microsoft Teams SSO + Entra OBO Bridge Architecture & Implementation Plan
 
-> **Status:** PROPOSED PLANNING DOCUMENT (`UNVERIFIED` / not deployed). Preserves single-codebase architecture ([MODULAR_CLAUDALLY_PLAN.md](MODULAR_CLAUDALLY_PLAN.md), [DECISIONS.md](DECISIONS.md) D01–D10) and read-only guarantees ([TALLY_MCP_SRS.md](../TALLY_MCP_SRS.md)). Do not modify production Tally, Entra, Azure resources, or VM configuration without explicit IT/finance approval and a documented change window.
+> **Status:** Codebase modules implemented and verified locally (`Phase B–C`, zero external network, fake Entra + fake Tally); Cloud provisioning & live Teams/VM UAT (`Phase A`, `Phase D–E`) remain **`NOT AUTHORIZED / UNVERIFIED`**. Preserves single-codebase architecture ([MODULAR_CLAUDALLY_PLAN.md](MODULAR_CLAUDALLY_PLAN.md), [DECISIONS.md](DECISIONS.md) D01–D10) and read-only guarantees ([TALLY_MCP_SRS.md](../TALLY_MCP_SRS.md)). Do not modify production Tally, Entra, Azure resources, or VM configuration without explicit IT/finance approval and a documented change window.
 
 ---
 
@@ -95,6 +95,8 @@ All Azure/Entra work requires Identity Admin (`aniket.sawant@matrix3d.com` / IT)
 |---|---|
 | **Display Name** | `Tally-Teams-Bot-Staging` (later `Tally-Teams-Bot-Prod`) |
 | **Supported Account Types** | Accounts in this organizational directory only (Matrix3D single tenant `48af3af8-817e-42f2-b1e6-a7407e682b7e`) |
+| **Authentication -> Web Redirect URI** | `https://token.botframework.com/.auth/web/redirect` *(Required by Bot Framework Token Service)* |
+| **Manifest -> requestedAccessTokenVersion** | `2` *(Must emit Entra v2.0 tokens for `ssoVerifier`)* |
 | **Expose an API -> Application ID URI** | `api://botid-<BOT_APP_ID>` *(Required `botid-` format for Teams SSO)* |
 | **Expose an API -> Scope** | `access_as_user` (Enabled, Consent: Admins and users) |
 | **Authorized Client Applications** | `1fec8e78-0432-4aaf-bb5b-5a9951761b21` (Teams Desktop/Mobile) and `5e3ce6c0-2b1f-4285-8d4b-75ee78787346` (Teams Web), authorized for `access_as_user` |
@@ -201,20 +203,19 @@ AZURE_OPENAI_API_KEY=
 - Confirm Architecture Choice (**Approach A** vs **Approach B**) and confirm **Azure OpenAI / Microsoft Foundry** + **Azure Bot** availability in Matrix3D's Azure tenant.
 - IT (`aniket.sawant@matrix3d.com`) provisions `Tally-Teams-Bot-Staging`, updates `Tally-MCP-Staging` `Authorized client applications`, creates Azure Bot + `Matrix3DTeamsSSO` OAuth connection, and creates Azure OpenAI deployment.
 
-### Phase B — Entra OBO & Bot JWT Verifier (Local TDD, Fake Entra/JWKS) — `UNVERIFIED`
-- Implement `src/auth/entra-obo.mts` (inbound SSO verification + OBO token exchange + `(tenantId, oid)` isolated cache + negative tests: wrong tenant, wrong audience, expired SSO token, cross-user cache isolation, `invalid_grant` / MFA step-up propagation).
-- Implement `src/teams/bot-auth.mts` (Bot Framework JWT & `serviceUrl` verification + spoofed tenant/untrusted `serviceUrl` rejection tests).
-- Verify package license/CVEs (`V01`), `tsc`, and `outbound-network-guard.test.mts`.
+### Phase B — Entra OBO & Bot JWT Verifier (Local TDD, Fake Entra/JWKS) — `LOCAL CODE & MOCKED TESTS IMPLEMENTED` (live Entra `UNVERIFIED`)
+- Implemented `src/auth/entra-obo.mts` (inbound SSO verification + OBO token exchange + `(tenantId, oid)` isolated cache + negative tests: wrong tenant, wrong audience, expired SSO token, cross-user cache isolation, `interaction_required` propagation).
+- Implemented `src/teams/bot-auth.mts` (Bot Framework JWT & `serviceUrl` verification + spoofed tenant/untrusted `serviceUrl` rejection tests).
+- Verified TypeScript build and `src/outbound-network-guard.test.mts` with zero new external npm dependencies added (`package.json` unchanged).
 
-### Phase C — Teams Orchestrator, Loopback MCP Bridge & Adaptive Cards (Local Fake Tally) — `UNVERIFIED`
-- Implement `src/teams/token-client.mts`, `src/teams/mcp-bridge.mts` (loopback `@modelcontextprotocol/sdk` calls with OBO token), `src/teams/orchestrator.mts` (max-1 Excel/PDF call per turn, read-only prompt & tool schema filter), and `src/teams/cards.mts`.
-- Mount `POST /api/messages` on `src/http-app.mts` gated behind `ENABLE_TEAMS_BOT=true` + fail-closed startup checks in `src/server.mts`.
-- Build full mocked integration suite proving two distinct users (`User A` vs `User B` OBO tokens) get strictly separated `tools/list`, company access, `/reports/*` `ownerOid`, and FIFO Tally XML protection.
+### Phase C — Teams Orchestrator, Loopback MCP Bridge & Adaptive Cards (Local Fake Tally) — `LOCAL CODE & MOCKED TESTS IMPLEMENTED` (live Azure/Teams `UNVERIFIED`)
+- Implemented `src/teams/token-client.mts`, `src/teams/azure-openai.mts`, `src/teams/mcp-bridge.mts` (Entra-verified `InMemoryTransport` MCP SDK calls using `EntraJwtVerifier`, `AccessPolicy`, `ReportStore`), `src/teams/orchestrator.mts` (max-1 Excel/PDF call per turn, read-only prompt & tool schema filter), `src/teams/cards.mts`, and `src/teams/handler.mts`.
+- Mounted `POST /api/messages` on `src/http-app.mts` gated behind `ENABLE_TEAMS_BOT=true` + fail-closed startup checks in `src/server.mts`.
+- Verified end-to-end mocked suite (`src/teams-sso-obo.test.mts`) proving silent `signin/tokenExchange` pending-turn replay, Adaptive Card Excel/PDF links, `User A` vs `User B` RBAC + `/reports/*` `ownerOid` `403` isolation, and disabled-by-default `404` when `ENABLE_TEAMS_BOT` is off.
 
-### Phase D — Teams Packaging, Caddy Routing & Staging VM Rollout — `UNVERIFIED`
-- Create `deploy/teams-app/manifest.json` template + icon pack + updated `scripts/deploy/Caddyfile.example` + updated [STAGING_VM_RUNBOOK.md](../deployment/STAGING_VM_RUNBOOK.md).
-- Build and verify clean release ZIP (`scripts/deploy/package-release.ps1`), preserving existing Copilot Studio `/mcp` route side-by-side (`zero-downtime coexistence`).
-- IT sideloads Teams app for pilot testers (`Rahul` + `Ravindra Yadav`) on Staging VM.
+### Phase D — Teams Packaging, Caddy Routing & Staging VM Rollout — `TEMPLATES ADDED; STAGING DEPLOY UNVERIFIED`
+- Created `deploy/teams-app/manifest.json` + [deploy/teams-app/README.md](../../deploy/teams-app/README.md), updated [scripts/deploy/Caddyfile.example](../../scripts/deploy/Caddyfile.example) (`POST /api/messages`), updated [.env.example](../../.env.example), and updated [scripts/deploy/package-release.ps1](../../scripts/deploy/package-release.ps1) (`zero-downtime coexistence`, `ENABLE_TEAMS_BOT=false` by default).
+- Remaining after Phase A: provide `color.png` / `outline.png`, replace `<BOT_APP_ID>` placeholders, deploy updated release ZIP & `.env` on Staging VM, and sideload Teams app for pilot testers (`Rahul` + `Ravindra Yadav`).
 
 ### Phase E — Multi-User Acceptance Gates (`V12`–`V17` Extension) — `UNVERIFIED`
 - **Silent SSO Gate (`V14a`):** Second employee (`Ravindra Yadav`) opens Matrix3D Tally Assistant in Teams and gets immediate reply to `"Hi"` with **zero Connection Manager prompt**.

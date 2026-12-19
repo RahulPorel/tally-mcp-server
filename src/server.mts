@@ -5,8 +5,12 @@ import { createHttpApp } from './http-app.mjs';
 import { parseAuthMode, parseMcpProfile, type CompanyAuthorizer } from './auth/context.mjs';
 import { EntraBrowserAuth } from './auth/entra-browser.mjs';
 import { EntraJwtVerifier } from './auth/entra.mjs';
+import { EntraOboClient, resolveApiResourceScopes } from './auth/entra-obo.mjs';
 import { loadAccessPolicyFile } from './auth/policy.mjs';
 import { stateRoot } from './state-dir.mjs';
+import { AzureOpenAiClient } from './teams/azure-openai.mjs';
+import { BotFrameworkAuth } from './teams/bot-auth.mjs';
+import { BotFrameworkClient } from './teams/token-client.mjs';
 import { parseIntEnv } from './utility.mjs';
 
 // Load .env from STATE_ROOT (TALLY_MCP_STATE_DIR / CLAUDALLY_STATE_DIR, defaulting to the install
@@ -52,6 +56,18 @@ let authPassword = process.env.PASSWORD || '';
 let entraVerifier: EntraJwtVerifier | undefined;
 let entraBrowserAuth: EntraBrowserAuth | undefined;
 let accessPolicy: CompanyAuthorizer | undefined;
+let teamsBotConfig: {
+  botAuth: BotFrameworkAuth;
+  tokenClient: BotFrameworkClient;
+  entraObo: EntraOboClient;
+  llmClient: AzureOpenAiClient;
+} | undefined;
+
+const enableTeamsBot = /^(1|true)$/i.test((process.env.ENABLE_TEAMS_BOT || '').trim());
+if (enableTeamsBot && authMode !== 'entra-jwt') {
+  console.error('[security] FATAL: ENABLE_TEAMS_BOT=true requires AUTH_MODE=entra-jwt.');
+  process.exit(1);
+}
 
 if (authMode === 'entra-jwt') {
   const tenantId = (process.env.ENTRA_TENANT_ID || '').trim();
@@ -81,15 +97,8 @@ if (authMode === 'entra-jwt') {
     });
     accessPolicy = loadAccessPolicyFile(policyPath);
     if (browserClientId && browserClientSecret) {
-      const audienceList = audience.split(',').map(s => s.trim()).filter(Boolean);
-      const apiUriBase = (audienceList.find(a => a.includes('://')) ?? `api://${browserClientId}`).replace(/\/+$/, '');
-      const browserScopes = [
-        'openid',
-        'profile',
-        ...(requiredScopes.length > 0
-          ? requiredScopes.map(s => (s.includes('://') ? s : `${apiUriBase}/${s}`))
-          : [`${apiUriBase}/Tally.Read`]),
-      ];
+      const resourceScopes = resolveApiResourceScopes(audience, requiredScopes, browserClientId);
+      const browserScopes = ['openid', 'profile', ...resourceScopes];
       const redirectUri = (process.env.ENTRA_REPORT_REDIRECT_URI || `${mcpDomain.replace(/\/+$/, '')}/reports/auth/callback`).trim();
       entraBrowserAuth = new EntraBrowserAuth({
         tenantId,
@@ -99,6 +108,61 @@ if (authMode === 'entra-jwt') {
         scopes: browserScopes,
         verifier: entraVerifier,
       });
+    }
+
+    if (enableTeamsBot) {
+      const botAppId = (process.env.TEAMS_BOT_APP_ID || '').trim();
+      const botAppSecret = (process.env.TEAMS_BOT_APP_SECRET || '').trim();
+      const oauthConnectionName = (process.env.TEAMS_BOT_OAUTH_CONNECTION_NAME || 'Matrix3DTeamsSSO').trim();
+      const tokenExchangeUri = (process.env.TEAMS_BOT_TOKEN_EXCHANGE_URI || (botAppId ? `api://botid-${botAppId}` : '')).trim();
+      const azureEndpoint = (process.env.AZURE_OPENAI_ENDPOINT || '').trim();
+      const azureDeployment = (process.env.AZURE_OPENAI_DEPLOYMENT || '').trim();
+      const azureApiVersion = (process.env.AZURE_OPENAI_API_VERSION || '2024-10-21').trim();
+      const azureApiKey = (process.env.AZURE_OPENAI_API_KEY || '').trim();
+
+      if (!botAppId || !botAppSecret || !azureEndpoint || !azureDeployment || !azureApiKey) {
+        console.error(
+          '[security] FATAL: ENABLE_TEAMS_BOT=true requires TEAMS_BOT_APP_ID, TEAMS_BOT_APP_SECRET, '
+          + 'AZURE_OPENAI_ENDPOINT, AZURE_OPENAI_DEPLOYMENT, and AZURE_OPENAI_API_KEY.',
+        );
+        process.exit(1);
+      }
+
+      const targetScopes = resolveApiResourceScopes(audience, requiredScopes, browserClientId || botAppId);
+      const ssoVerifier = new EntraJwtVerifier({
+        tenantId,
+        audience: [tokenExchangeUri, botAppId],
+        requiredScopes: ['access_as_user'],
+        issuer: process.env.ENTRA_ISSUER || undefined,
+        jwksUri: process.env.ENTRA_JWKS_URI || undefined,
+      });
+      const entraObo = new EntraOboClient({
+        tenantId,
+        clientId: botAppId,
+        clientSecret: botAppSecret,
+        targetScopes,
+        ssoVerifier,
+      });
+      const botAuth = new BotFrameworkAuth({
+        tenantId,
+        botAppId,
+        openIdMetadataUrl: process.env.TEAMS_BOT_OPENID_METADATA_URL || undefined,
+        entraJwksUri: process.env.ENTRA_JWKS_URI || undefined,
+      });
+      const tokenClient = new BotFrameworkClient({
+        tenantId,
+        botAppId,
+        botAppSecret,
+        oauthConnectionName,
+        tokenExchangeUri,
+      });
+      const llmClient = new AzureOpenAiClient({
+        endpoint: azureEndpoint,
+        deployment: azureDeployment,
+        apiVersion: azureApiVersion,
+        apiKey: azureApiKey,
+      });
+      teamsBotConfig = { botAuth, tokenClient, entraObo, llmClient };
     }
   } catch (err) {
     console.error(`[security] FATAL: Invalid Entra configuration — ${err instanceof Error ? err.message : String(err)}`);
@@ -130,6 +194,7 @@ const { app } = createHttpApp({
   entraVerifier,
   entraBrowserAuth,
   accessPolicy,
+  teamsBot: teamsBotConfig,
   adminSecret: process.env.ADMIN_SECRET || '',
   mcpDomain,
   stateDir: STATE_ROOT,
