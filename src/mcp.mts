@@ -31,7 +31,12 @@ import {
   type McpProfile,
   type VerifiedPrincipal,
 } from './auth/context.mjs';
-import { isToolAllowedInProfile } from './auth/policy.mjs';
+import {
+  filterReportRowsByPolicy,
+  isToolAllowedInProfile,
+  normalizeCompanyName as normalizePolicyName,
+  resolvePrincipalPolicyFilters,
+} from './auth/policy.mjs';
 
 // Load .env from the install directory by ABSOLUTE path (next to dist/), never relative to the
 // process working directory. Under NSSM the service cwd happens to equal the install directory, so
@@ -4149,6 +4154,9 @@ export async function registerMcpServer(options?: RegisterMcpServerOptions): Pro
     if (!isToolAllowedInProfile(name, serverProfile)) {
       return;
     }
+    if (serverPolicy?.isToolAllowed && !serverPolicy.isToolAllowed(serverPrincipal, name)) {
+      return;
+    }
 
     const innerTool = wrapped;
     wrapped = async (args: any, extra: any) => {
@@ -4157,6 +4165,19 @@ export async function registerMcpServer(options?: RegisterMcpServerOptions): Pro
       const effectivePrincipal = liveCtx?.principal ?? serverPrincipal;
       const effectivePolicy = liveCtx?.policy ?? serverPolicy;
       const effectiveRedact = liveCtx?.redactAudit ?? serverRedactAudit;
+
+      if (effectivePolicy?.isToolAllowed && !effectivePolicy.isToolAllowed(effectivePrincipal, name)) {
+        return runWithMcpContext(
+          { profile: effectiveProfile, principal: effectivePrincipal, policy: effectivePolicy, redactAudit: effectiveRedact, correlationId: liveCtx?.correlationId },
+          () => {
+            auditLog(name, {}, 'denied', 0);
+            return errorResult('PRECONDITION_FAILED', {
+              message: `Access denied: tool "${name}" is not permitted for your role.`,
+              retryable: false,
+            });
+          },
+        );
+      }
 
       let effectiveArgs = args ?? {};
       let scopedCompany: string | undefined;
@@ -5507,6 +5528,77 @@ export async function registerMcpServer(options?: RegisterMcpServerOptions): Pro
     }
   );
 
+  const policyFilteredPull = async (
+    reportName: string,
+    inputParams: Map<string, any>,
+    opts?: { collection?: string },
+  ) => {
+    const resp = await pull(reportName, inputParams);
+    if (resp.error || !Array.isArray(resp.data)) return resp;
+    const reqCtx = currentMcpContext();
+    const pol = reqCtx?.policy ?? serverPolicy;
+    const prin = reqCtx?.principal ?? serverPrincipal;
+    if (!pol) return resp;
+    const targetCompany = typeof inputParams.get('targetCompany') === 'string'
+      ? inputParams.get('targetCompany')
+      : reqCtx?.targetCompany;
+    const filters = await resolvePrincipalPolicyFilters(
+      pull,
+      pol,
+      prin,
+      targetCompany,
+      reportName === 'chart-of-accounts' ? resp.data : undefined,
+    );
+    const { rows } = filterReportRowsByPolicy({
+      reportName,
+      rows: resp.data,
+      excludedGroups: filters.excludedGroups,
+      excludedLedgers: filters.excludedLedgers,
+      collection: opts?.collection,
+      allowedPartyTypes: filters.allowedPartyTypes,
+    });
+    return { ...resp, data: rows };
+  };
+
+  const isRequestedLedgerExcluded = async (
+    ledgerName: string,
+    targetCompany: string | undefined,
+    dateStr?: string,
+  ): Promise<boolean> => {
+    const reqCtx = currentMcpContext();
+    const pol = reqCtx?.policy ?? serverPolicy;
+    const prin = reqCtx?.principal ?? serverPrincipal;
+    if (!pol) return false;
+
+    const targetNorm = normalizePolicyName(ledgerName);
+    const excludedLedgers = (pol.excludedLedgerNames?.(prin) ?? []).map(normalizePolicyName);
+    if (excludedLedgers.includes(targetNorm)) return true;
+
+    const excludedGroups = pol.excludedLedgerGroups?.(prin) ?? [];
+    if (excludedGroups.length === 0) return false;
+
+    const filters = await resolvePrincipalPolicyFilters(pull, pol, prin, targetCompany);
+    if (filters.excludedGroups.size === 0) return false;
+
+    // Best-effort parent group check against Balance Sheet & Profit & Loss rows when available.
+    try {
+      const bsParams = new Map<string, any>([['toDate', dateStr || new Date().toISOString().slice(0, 10)]]);
+      if (targetCompany) bsParams.set('targetCompany', targetCompany);
+      const bs = await pull('balance-sheet', bsParams);
+      if (Array.isArray(bs.data)) {
+        const match = (bs.data as Record<string, unknown>[]).find(
+          r => normalizePolicyName(String(r.ledger_name ?? '')) === targetNorm,
+        );
+        if (match && filters.excludedGroups.has(normalizePolicyName(String(match.group_name ?? '')))) {
+          return true;
+        }
+      }
+    } catch {
+      // Ignore probe error if Tally or test mock does not serve balance-sheet for this date.
+    }
+    return false;
+  };
+
   mcpServer.registerTool(
     'list-master',
     {
@@ -5522,11 +5614,21 @@ export async function registerMcpServer(options?: RegisterMcpServerOptions): Pro
       }
     },
     async (args) => {
+      const reqCtx = currentMcpContext();
+      const pol = reqCtx?.policy ?? serverPolicy;
+      const prin = reqCtx?.principal ?? serverPrincipal;
+      if (pol?.isCollectionAllowed && !pol.isCollectionAllowed(prin, args.collection)) {
+        auditLog('list-master', { collection: args.collection }, 'denied', 0);
+        return errorResult('PRECONDITION_FAILED', {
+          message: `Access denied: collection "${args.collection}" is not permitted for your role.`,
+          retryable: false,
+        });
+      }
       let inputParams = new Map<string, any>([['collection', args.collection]]);
       if (args.targetCompany) {
         inputParams.set('targetCompany', args.targetCompany);
       }
-      const resp = await pull('list-master', inputParams);
+      const resp = await policyFilteredPull('list-master', inputParams, { collection: args.collection });
       if (resp.error) {
         return errorResult('UNKNOWN', { message: resp.error });
       }
@@ -5556,10 +5658,20 @@ export async function registerMcpServer(options?: RegisterMcpServerOptions): Pro
     },
     async (args) => {
       const start = Date.now();
+      const reqCtx = currentMcpContext();
+      const pol = reqCtx?.policy ?? serverPolicy;
+      const prin = reqCtx?.principal ?? serverPrincipal;
+      if (pol?.isCollectionAllowed && !pol.isCollectionAllowed(prin, args.collection)) {
+        auditLog('search-master', { collection: args.collection }, 'denied', Date.now() - start);
+        return errorResult('PRECONDITION_FAILED', {
+          message: `Access denied: collection "${args.collection}" is not permitted for your role.`,
+          retryable: false,
+        });
+      }
       const inputParams = new Map<string, any>([['collection', args.collection]]);
       if (args.targetCompany) inputParams.set('targetCompany', args.targetCompany);
       try {
-        const resp = await pull('list-master', inputParams);
+        const resp = await policyFilteredPull('list-master', inputParams, { collection: args.collection });
         if (resp.error) {
           auditLog('search-master', args, 'error', Date.now() - start);
           return errorResult('UNKNOWN', { message: resp.error });
@@ -5686,7 +5798,7 @@ export async function registerMcpServer(options?: RegisterMcpServerOptions): Pro
       if (args.targetCompany) {
         inputParams.set('targetCompany', args.targetCompany);
       }
-      const resp = await pull('chart-of-accounts', inputParams);
+      const resp = await policyFilteredPull('chart-of-accounts', inputParams);
       const tableId = await cacheTable('chart-of-accounts', resp.data);
       if (resp.error) {
         return errorResult('UNKNOWN', { message: resp.error });
@@ -5719,7 +5831,7 @@ export async function registerMcpServer(options?: RegisterMcpServerOptions): Pro
       if (args.targetCompany) {
         inputParams.set('targetCompany', args.targetCompany);
       }
-      const resp = await pull('trial-balance', inputParams);
+      const resp = await policyFilteredPull('trial-balance', inputParams);
       const tableId = await cacheTable('trial-balance', resp.data);
       if (resp.error) {
         return errorResult('UNKNOWN', { message: resp.error });
@@ -5752,7 +5864,7 @@ export async function registerMcpServer(options?: RegisterMcpServerOptions): Pro
       if (args.targetCompany) {
         inputParams.set('targetCompany', args.targetCompany);
       }
-      const resp = await pull('profit-loss', inputParams);
+      const resp = await policyFilteredPull('profit-loss', inputParams);
       const tableId = await cacheTable('profit-loss', resp.data);
       if (resp.error) {
         return errorResult('UNKNOWN', { message: resp.error });
@@ -5784,7 +5896,7 @@ export async function registerMcpServer(options?: RegisterMcpServerOptions): Pro
       if (args.targetCompany) {
         inputParams.set('targetCompany', args.targetCompany);
       }
-      const resp = await pull('balance-sheet', inputParams);
+      const resp = await policyFilteredPull('balance-sheet', inputParams);
       const tableId = await cacheTable('balance-sheet', resp.data);
       if (resp.error) {
         return errorResult('UNKNOWN', { message: resp.error });
@@ -5846,11 +5958,18 @@ export async function registerMcpServer(options?: RegisterMcpServerOptions): Pro
       }
     },
     async (args) => {
+      if (await isRequestedLedgerExcluded(args.ledgerName, args.targetCompany, args.toDate)) {
+        auditLog('ledger-balance', { toDate: args.toDate }, 'denied', 0);
+        return errorResult('PRECONDITION_FAILED', {
+          message: 'Access denied: this ledger is restricted by your role policy.',
+          retryable: false,
+        });
+      }
       let inputParams = new Map([['ledgerName', args.ledgerName], ['toDate', args.toDate]]);
       if (args.targetCompany) {
         inputParams.set('targetCompany', args.targetCompany);
       }
-      const resp = await pull('ledger-balance', inputParams);
+      const resp = await policyFilteredPull('ledger-balance', inputParams);
       if (resp.error) {
         return errorResult('UNKNOWN', { message: resp.error });
       }
@@ -5910,11 +6029,22 @@ export async function registerMcpServer(options?: RegisterMcpServerOptions): Pro
       }
     },
     async (args) => {
+      const reqCtx = currentMcpContext();
+      const pol = reqCtx?.policy ?? serverPolicy;
+      const prin = reqCtx?.principal ?? serverPrincipal;
+      const allowedNatures = pol?.allowedBillNatures?.(prin) ?? '*';
+      if (allowedNatures !== '*' && !allowedNatures.includes(args.nature)) {
+        auditLog('bills-outstanding', { nature: args.nature }, 'denied', 0);
+        return errorResult('PRECONDITION_FAILED', {
+          message: `Access denied: bills-outstanding nature "${args.nature}" is not permitted for your role.`,
+          retryable: false,
+        });
+      }
       let inputParams = new Map([['nature', args.nature], ['toDate', args.toDate]]);
       if (args.targetCompany) {
         inputParams.set('targetCompany', args.targetCompany);
       }
-      const resp = await pull('bills-outstanding', inputParams);
+      const resp = await policyFilteredPull('bills-outstanding', inputParams);
       const tableId = await cacheTable('bills-outstanding', resp.data);
       if (resp.error) {
         return errorResult('UNKNOWN', { message: resp.error });
@@ -5945,11 +6075,38 @@ export async function registerMcpServer(options?: RegisterMcpServerOptions): Pro
       }
     },
     async (args) => {
-      let inputParams = new Map<string, string>([['partyType', args.partyType ?? 'all']]);
+      const reqCtx = currentMcpContext();
+      const pol = reqCtx?.policy ?? serverPolicy;
+      const prin = reqCtx?.principal ?? serverPrincipal;
+      const allowedTypes = pol?.allowedPartyTypes?.(prin) ?? '*';
+      let effectivePartyType = args.partyType ?? 'all';
+      if (allowedTypes !== '*') {
+        if (allowedTypes.length === 0) {
+          auditLog('party-details', { partyType: args.partyType }, 'denied', 0);
+          return errorResult('PRECONDITION_FAILED', {
+            message: 'Access denied: party details are not permitted for your role.',
+            retryable: false,
+          });
+        }
+        if (args.partyType === undefined && allowedTypes.length === 1) {
+          effectivePartyType = allowedTypes[0]!;
+        } else {
+          const allPermitted = allowedTypes.includes('all') || (allowedTypes.includes('debtors') && allowedTypes.includes('creditors'));
+          const allowedHere = effectivePartyType === 'all' ? allPermitted : (allowedTypes.includes('all') || allowedTypes.includes(effectivePartyType));
+          if (!allowedHere) {
+            auditLog('party-details', { partyType: effectivePartyType }, 'denied', 0);
+            return errorResult('PRECONDITION_FAILED', {
+              message: `Access denied: partyType "${effectivePartyType}" is not permitted for your role.`,
+              retryable: false,
+            });
+          }
+        }
+      }
+      let inputParams = new Map<string, string>([['partyType', effectivePartyType]]);
       if (args.targetCompany) {
         inputParams.set('targetCompany', args.targetCompany);
       }
-      const resp = await pull('party-details', inputParams);
+      const resp = await policyFilteredPull('party-details', inputParams);
       const tableId = await cacheTable('party-details', resp.data);
       if (resp.error) {
         return errorResult('UNKNOWN', { message: resp.error });
@@ -6055,12 +6212,19 @@ export async function registerMcpServer(options?: RegisterMcpServerOptions): Pro
       }
     },
     async (args) => {
+      if (await isRequestedLedgerExcluded(args.ledgerName, args.targetCompany, args.toDate)) {
+        auditLog('ledger-account', { fromDate: args.fromDate, toDate: args.toDate }, 'denied', 0);
+        return errorResult('PRECONDITION_FAILED', {
+          message: 'Access denied: this ledger is restricted by your role policy.',
+          retryable: false,
+        });
+      }
       let inputParams = new Map([['fromDate', args.fromDate], ['toDate', args.toDate], ['ledgerName', args.ledgerName]]);
       if (args.targetCompany) {
         inputParams.set('targetCompany', args.targetCompany);
       }
 
-      const resp = await pull('ledger-account', inputParams);
+      const resp = await policyFilteredPull('ledger-account', inputParams);
       const tableId = await cacheTable('ledger-account', resp.data);
       if (resp.error) {
         return errorResult('UNKNOWN', { message: resp.error });

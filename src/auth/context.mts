@@ -16,10 +16,20 @@ export interface VerifiedPrincipal {
   groups: string[];
 }
 
+export type BillNature = 'receivable' | 'payable';
+export type PartyScopeType = 'debtors' | 'creditors' | 'all';
+
 export interface CompanyAuthorizer {
   isCompanyAllowed(principal: VerifiedPrincipal | undefined, companyName: string): boolean;
   filterAllowedCompanies(principal: VerifiedPrincipal | undefined, companyNames: string[]): string[];
   allowedCompanyNames(principal: VerifiedPrincipal | undefined): string[] | '*';
+  isToolAllowed?(principal: VerifiedPrincipal | undefined, toolName: string): boolean;
+  isReportTypeAllowed?(principal: VerifiedPrincipal | undefined, reportType: string): boolean;
+  isCollectionAllowed?(principal: VerifiedPrincipal | undefined, collection: string): boolean;
+  allowedBillNatures?(principal: VerifiedPrincipal | undefined): BillNature[] | '*';
+  allowedPartyTypes?(principal: VerifiedPrincipal | undefined): PartyScopeType[] | '*';
+  excludedLedgerGroups?(principal: VerifiedPrincipal | undefined): string[];
+  excludedLedgerNames?(principal: VerifiedPrincipal | undefined): string[];
 }
 
 export interface McpRequestContext {

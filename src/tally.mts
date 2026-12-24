@@ -40,6 +40,36 @@ const tallyPingTimeoutMs = () => parseIntEnv(process.env.TALLY_PING_TIMEOUT_MS, 
 // bursts. Serialize XML round-trips strictly 1-at-a-time (configurable via TALLY_XML_MAX_CONCURRENT).
 const tallyMaxConcurrent = () => Math.max(1, parseIntEnv(process.env.TALLY_XML_MAX_CONCURRENT, 1));
 const tallyMaxQueueDepth = () => Math.max(1, parseIntEnv(process.env.TALLY_XML_MAX_QUEUE, 64));
+const tallyMaxResponseBytes = () => Math.max(1024, parseIntEnv(process.env.TALLY_MAX_RESPONSE_BYTES, 25 * 1024 * 1024));
+
+function injectTallyCredentials(xmlRequest: string): string {
+    const companyUser = process.env.TALLY_COMPANY_USER || '';
+    const companyPassword = process.env.TALLY_COMPANY_PASSWORD || '';
+    if (!companyUser || !xmlRequest.includes('</STATICVARIABLES>')) {
+        return xmlRequest;
+    }
+    // Function replacer: a string replacement would expand `$&`-style patterns in the credentials.
+    // Standard TallyPrime Security Control XML tags are <SVUSERNAME> / <SVPASSWORD>.
+    return xmlRequest.replace('</STATICVARIABLES>', () =>
+        `<SVUSERNAME>${utility.String.escapeHTML(companyUser)}</SVUSERNAME>` +
+        `<SVPASSWORD>${utility.String.escapeHTML(companyPassword)}</SVPASSWORD>` +
+        '</STATICVARIABLES>');
+}
+
+function parseTallyXmlSafe(
+    xml: string,
+    extraOptions?: Partial<NonNullable<ConstructorParameters<typeof XMLParser>[0]>>,
+): any {
+    if (/<!(?:DOCTYPE|ENTITY)\b/i.test(xml)) {
+        throw new Error('Rejected Tally XML response containing DTD/ENTITY declaration');
+    }
+    const xmlParser = new XMLParser({
+        parseTagValue: false,
+        processEntities: false,
+        ...(extraOptions ?? {}),
+    });
+    return xmlParser.parse(xml);
+}
 
 let activeXmlRequests = 0;
 const xmlWaitQueue: Array<() => void> = [];
@@ -213,21 +243,11 @@ export function renderTallyTemplate(xml: string, lstVariables: Map<string, any>)
 function sendTally(xmlRequest: string): Promise<string> {
     return new Promise<string>(async (resolve, reject) => {
         try {
-            // inject company user/password credentials into STATICVARIABLES if configured
-            const companyUser = process.env.TALLY_COMPANY_USER || '';
-            const companyPassword = process.env.TALLY_COMPANY_PASSWORD || '';
-            if (companyUser) {
-                // Function replacer: a string replacement would expand `$&`-style patterns in the credentials.
-                xmlRequest = xmlRequest.replace('</STATICVARIABLES>', () =>
-                    `<SVCOMPANYUSER>${utility.String.escapeHTML(companyUser)}</SVCOMPANYUSER>` +
-                    `<SVCOMPANYPASSWORD>${utility.String.escapeHTML(companyPassword)}</SVCOMPANYPASSWORD>` +
-                    '</STATICVARIABLES>');
-            }
-
-            let xmlResponse = await postTallyXML(xmlRequest);
+            const withCreds = injectTallyCredentials(xmlRequest);
+            let xmlResponse = await postTallyXML(withCreds);
             resolve(xmlResponse);
         } catch (err) {
-            reject('');
+            reject(err);
         }
     });
 }
@@ -238,6 +258,7 @@ export function postTallyXML(xml: string, opts?: { timeoutMs?: number }): Promis
 
 function postTallyXMLDirect(xml: string, opts?: { timeoutMs?: number }): Promise<string> {
     const timeoutMs = opts?.timeoutMs ?? tallyRequestTimeoutMs();
+    const maxBytes = tallyMaxResponseBytes();
     return new Promise<string>((resolve, reject) => {
         try {
 
@@ -255,15 +276,27 @@ function postTallyXMLDirect(xml: string, opts?: { timeoutMs?: number }): Promise
                 }
             },
                 (res) => {
-                    let data = '';
+                    const status = res.statusCode ?? 0;
+                    if (status >= 400) {
+                        res.resume();
+                        settle(() => reject(new Error(`Tally HTTP error ${status}`)));
+                        return;
+                    }
+                    const chunks: Buffer[] = [];
+                    let totalBytes = 0;
                     res
-                        .setEncoding('utf16le')
-                        .on('data', (chunk) => {
-                            let result = chunk.toString() || '';
-                            data += result;
+                        .on('data', (chunk: Buffer | string) => {
+                            const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, 'utf16le');
+                            totalBytes += buf.length;
+                            if (totalBytes > maxBytes) {
+                                req.destroy();
+                                settle(() => reject(new Error(`Tally response exceeded TALLY_MAX_RESPONSE_BYTES (${maxBytes} bytes)`)));
+                                return;
+                            }
+                            chunks.push(buf);
                         })
                         .on('end', () => {
-                            settle(() => resolve(data));
+                            settle(() => resolve(Buffer.concat(chunks).toString('utf16le')));
                         })
                         .on('error', (httpErr) => {
                             settle(() => reject(httpErr));
@@ -489,13 +522,11 @@ function extractReport(reportConfig: m.ModelPullReportInfo, reportInputParams: M
                 return;
             }
 
-            let xmlParser = new XMLParser({
-                parseTagValue: false,
-                isArray(tagName, jPath, isLeafNode, isAttribute) {
-                    return (tagName == 'ROW' || tagName.endsWith('.LIST'))
+            let resultObj = parseTallyXmlSafe(respContent, {
+                isArray(tagName) {
+                    return (tagName == 'ROW' || tagName.endsWith('.LIST'));
                 },
             });
-            let resultObj = xmlParser.parse(respContent);
 
             //process response based on the type of output
             if (reportConfig.output.datatype == 'array' && reportConfig.output.fields) {
@@ -518,6 +549,9 @@ function extractReport(reportConfig: m.ModelPullReportInfo, reportInputParams: M
             }
 
         } catch (err) {
+            if (!retval.error) {
+                retval.error = err instanceof Error ? err.message : (typeof err === 'string' && err ? err : 'Tally XML pull failed');
+            }
         } finally {
             resolve(retval);
         }
@@ -713,13 +747,12 @@ function handlePushUnguarded(templateName: string, inputParams: Map<string, any>
             }
 
             // parse import response
-            let xmlParser = new XMLParser({ parseTagValue: false });
-            let resultObj = xmlParser.parse(respContent);
+            let resultObj = parseTallyXmlSafe(respContent);
 
             Object.assign(retval, parseImportResponse(resultObj));
 
         } catch (err) {
-            retval.error = 'Server exception';
+            retval.error = err instanceof Error ? err.message : 'Server exception';
         } finally {
             resolve(retval);
         }
@@ -742,25 +775,16 @@ function pushXmlUnguarded(xml: string): Promise<m.ModelPushResponse> {
                 retval.error = 'Tally is not responding (ping timed out). Dismiss any Tally popups and retry, or restart Tally.';
                 return resolve(retval);
             }
-            let xmlRequest = xml;
-            const companyUser = process.env.TALLY_COMPANY_USER || '';
-            const companyPassword = process.env.TALLY_COMPANY_PASSWORD || '';
-            if (companyUser && xmlRequest.includes('</STATICVARIABLES>')) {
-                xmlRequest = xmlRequest.replace('</STATICVARIABLES>', () =>
-                    `<SVCOMPANYUSER>${utility.String.escapeHTML(companyUser)}</SVCOMPANYUSER>` +
-                    `<SVCOMPANYPASSWORD>${utility.String.escapeHTML(companyPassword)}</SVCOMPANYPASSWORD>` +
-                    '</STATICVARIABLES>');
-            }
+            let xmlRequest = injectTallyCredentials(xml);
             const respContent = await postTallyXML(xmlRequest);
             if (!respContent) {
                 retval.error = 'Empty response received from Tally';
                 return resolve(retval);
             }
-            const xmlParser = new XMLParser({ parseTagValue: false });
-            const resultObj = xmlParser.parse(respContent);
+            const resultObj = parseTallyXmlSafe(respContent);
             Object.assign(retval, parseImportResponse(resultObj));
         } catch (err) {
-            retval.error = 'Server exception';
+            retval.error = err instanceof Error ? err.message : 'Server exception';
         } finally {
             resolve(retval);
         }

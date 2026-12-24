@@ -73,9 +73,11 @@ try {
         }
     }
 
-    $teamsAppSrc = Join-Path $repoRoot 'deploy\teams-app'
-    if (Test-Path -LiteralPath $teamsAppSrc) {
-        Copy-Item -LiteralPath $teamsAppSrc -Destination (Join-Path $stage 'deploy\teams-app') -Recurse -Force
+    foreach ($deploySubdir in @('deploy\teams-app', 'deploy\m365-declarative-agent')) {
+        $src = Join-Path $repoRoot $deploySubdir
+        if (Test-Path -LiteralPath $src) {
+            Copy-Item -LiteralPath $src -Destination (Join-Path $stage $deploySubdir) -Recurse -Force
+        }
     }
 
     foreach ($rootFile in @(

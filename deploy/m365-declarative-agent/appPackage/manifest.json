@@ -1,0 +1,36 @@
+{
+  "$schema": "https://developer.microsoft.com/en-us/json-schemas/teams/v1.21/MicrosoftTeams.schema.json",
+  "manifestVersion": "1.21",
+  "version": "1.0.0",
+  "id": "<M365_AGENT_APP_ID>",
+  "developer": {
+    "name": "Matrix3D IT Solutions Pvt. Ltd.",
+    "websiteUrl": "https://<MCP_DOMAIN>",
+    "privacyUrl": "https://<MCP_DOMAIN>/privacy",
+    "termsOfUseUrl": "https://<MCP_DOMAIN>/terms"
+  },
+  "icons": {
+    "color": "color.png",
+    "outline": "outline.png"
+  },
+  "name": {
+    "short": "Matrix3D Tally",
+    "full": "Matrix3D Tally Insights (Read-Only)"
+  },
+  "description": {
+    "short": "Read-only TallyPrime reporting, Excel/PDF exports, and GST insights.",
+    "full": "Read-only financial intelligence for TallyPrime directly inside Microsoft 365 Copilot and Teams. Query companies, Trial Balance, Profit & Loss, Balance Sheet, Cash Flow, quarterly segment profitability (M365, IT Security, SI & FMS), Expense Sheets, party-wise & bill-wise ageing, inventory, and GST summaries with Entra App Role RBAC and downloadable Excel (.xlsx) / PDF reports."
+  },
+  "accentColor": "#1E3A8A",
+  "copilotAgents": {
+    "declarativeAgents": [
+      {
+        "id": "matrix3dTallyAgent",
+        "file": "declarativeAgent.json"
+      }
+    ]
+  },
+  "validDomains": [
+    "<MCP_DOMAIN>"
+  ]
+}

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { currentMcpContext, type CompanyAuthorizer, type McpProfile, type VerifiedPrincipal } from '../auth/context.mjs';
+import { filterReportRowsByPolicy, resolvePrincipalPolicyFilters } from '../auth/policy.mjs';
 import { checkTableAccess, executeSQLStructured, validateSQL } from '../database.mjs';
 import { toolJson } from '../tool-json.mjs';
 import { generateNamedExcelReport, listReportCatalog } from './calculators.mjs';
@@ -167,13 +168,17 @@ export function registerExcelReportTools(mcpServer: McpServer, ctx: ExcelToolCon
     },
     async () => {
       const start = Date.now();
+      const authCtx = effectiveAuthContext(ctx);
       const mappingInfo = loadReportMappings();
+      const visibleReports = listReportCatalog().filter(r =>
+        !authCtx.policy?.isReportTypeAllowed || authCtx.policy.isReportTypeAllowed(authCtx.principal, r.id),
+      );
       ctx.auditLog('list-excel-report-templates', {}, 'success', Date.now() - start);
       return {
         content: [{
           type: 'text',
           text: toolJson({
-            reports: listReportCatalog().map(r => ({
+            reports: visibleReports.map(r => ({
               reportType: r.id,
               title: r.title,
               quarterly: r.quarterly,
@@ -213,11 +218,43 @@ export function registerExcelReportTools(mcpServer: McpServer, ctx: ExcelToolCon
     async (args) => {
       const start = Date.now();
       try {
+        const authCtx = effectiveAuthContext(ctx);
+        if (authCtx.policy?.isReportTypeAllowed && !authCtx.policy.isReportTypeAllowed(authCtx.principal, args.reportType)) {
+          ctx.auditLog('generate-excel-report', { reportType: args.reportType }, 'denied', Date.now() - start);
+          return ctx.errorResult('PRECONDITION_FAILED', {
+            message: `Access denied: report template "${args.reportType}" is not permitted for your role.`,
+            retryable: false,
+          });
+        }
+
         const comp = await resolveTargetCompany(args.targetCompany, ctx);
         if (!comp.ok) {
           ctx.auditLog('generate-excel-report', { reportType: args.reportType }, 'denied', Date.now() - start);
           return comp.error;
         }
+
+        const rawExclGroups = authCtx.policy?.excludedLedgerGroups?.(authCtx.principal) ?? [];
+        const rawExclLedgers = authCtx.policy?.excludedLedgerNames?.(authCtx.principal) ?? [];
+        const reportFilters = (rawExclGroups.length > 0 || rawExclLedgers.length > 0)
+          ? await resolvePrincipalPolicyFilters(ctx.pull, authCtx.policy, authCtx.principal, comp.company)
+          : null;
+
+        const checkedPull: TallyPullFn = reportFilters
+          ? async (reportName, params) => {
+              const res = await ctx.pull(reportName, params);
+              if (res.error || !Array.isArray(res.data) || reportName === 'chart-of-accounts') return res;
+              const { redactedCount } = filterReportRowsByPolicy({
+                reportName,
+                rows: res.data,
+                excludedGroups: reportFilters.excludedGroups,
+                excludedLedgers: reportFilters.excludedLedgers,
+              });
+              if (redactedCount > 0) {
+                throw new Error(`Access denied: report "${args.reportType}" includes ledger or group data restricted by your role policy.`);
+              }
+              return res;
+            }
+          : ctx.pull;
 
         let fallbackFromDate: string | null = null;
         let fallbackToDate: string | null = null;
@@ -235,7 +272,7 @@ export function registerExcelReportTools(mcpServer: McpServer, ctx: ExcelToolCon
 
         const eduMode = ctx.isEducationalMode ? (await ctx.isEducationalMode() === true) : false;
 
-        const wb = await generateNamedExcelReport(ctx.pull, {
+        const wb = await generateNamedExcelReport(checkedPull, {
           reportType: args.reportType as ReportType,
           company: comp.company,
           financialYear: args.financialYear,

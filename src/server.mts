@@ -186,6 +186,11 @@ if (authMode === 'entra-jwt') {
   }
 }
 
+const prmScopes = (process.env.ENTRA_PRM_SCOPES || '')
+  .split(/[,\s]+/)
+  .map(s => s.trim())
+  .filter(Boolean);
+
 // The Express app (MCP transport + OAuth/Entra auth endpoints) lives in http-app.mts.
 const { app } = createHttpApp({
   password: authPassword,
@@ -194,6 +199,7 @@ const { app } = createHttpApp({
   entraVerifier,
   entraBrowserAuth,
   accessPolicy,
+  prmScopes,
   teamsBot: teamsBotConfig,
   adminSecret: process.env.ADMIN_SECRET || '',
   mcpDomain,

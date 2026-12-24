@@ -1,0 +1,24 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/copilot/plugin/v2.4/schema.json",
+  "schema_version": "v2.4",
+  "namespace": "matrix3d_tally",
+  "name_for_human": "Matrix3D TallyPrime MCP",
+  "description_for_human": "Read-only TallyPrime financial reporting, Excel/PDF exports, ageing analysis, and GST insights.",
+  "description_for_model": "Read-only TallyPrime MCP server providing authorized companies, financial statements, quarterly segment profitability Excel/PDF reports, ledgers, bills outstanding, inventory summaries, voucher lookups, and GST summaries scoped by the signed-in user's Microsoft Entra identity and App Roles.",
+  "functions": [],
+  "runtimes": [
+    {
+      "type": "RemoteMCPServer",
+      "auth": {
+        "type": "OAuthPluginVault",
+        "reference_id": "<OAUTH_REFERENCE_ID>"
+      },
+      "spec": {
+        "url": "https://<MCP_DOMAIN>/mcp"
+      },
+      "run_for_functions": [
+        "*"
+      ]
+    }
+  ]
+}

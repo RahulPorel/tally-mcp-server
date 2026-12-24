@@ -93,6 +93,8 @@ export interface HttpAppOptions {
     llmClient: LlmChatClient;
     systemInstructions?: string;
   };
+  /** Optional explicit OAuth scopes advertised by /.well-known/oauth-protected-resource (ENTRA_PRM_SCOPES). */
+  prmScopes?: string[];
 }
 
 export interface HttpApp {
@@ -344,7 +346,10 @@ const authenticate = async (req: express.Request): Promise<VerifiedPrincipal | u
   };
 };
 
-const wwwAuthenticateHeader = `Bearer resource_metadata="${mcpDomain}/.well-known/oauth-protected-resource"`;
+const explicitPrmScopes = (options.prmScopes ?? []).map(s => s.trim()).filter(Boolean);
+const wwwAuthenticateHeader = authMode === 'entra-jwt' && explicitPrmScopes.length > 0
+  ? `Bearer resource_metadata="${mcpDomain}/.well-known/oauth-protected-resource", scope="${explicitPrmScopes.join(' ')}"`
+  : `Bearer resource_metadata="${mcpDomain}/.well-known/oauth-protected-resource"`;
 const redactAudit = mcpProfile === 'review-readonly' || authMode === 'entra-jwt';
 
 // Handle POST requests for client-to-server communication
@@ -510,7 +515,9 @@ app.delete('/mcp', handleSessionRequest);
 
 const handleOAuthProtectedResource = (req: express.Request, res: express.Response) => {
   if (authMode === 'entra-jwt') {
-    const scopes = options.entraVerifier!.configuredScopes;
+    const scopes = explicitPrmScopes.length > 0
+      ? explicitPrmScopes
+      : options.entraVerifier!.configuredScopes;
     return res.status(200).json({
       resource: `${mcpDomain}/mcp`,
       authorization_servers: [options.entraVerifier!.issuer],
